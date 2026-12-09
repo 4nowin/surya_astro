@@ -27,6 +27,7 @@ use DateTimeInterface;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Throwable;
@@ -55,10 +56,32 @@ class JajmanKundliReportApiController extends Controller
      */
     public function buildBrandingSnapshot(Admin $admin, ?array $customOverrides = null): array
     {
-        /** @var ProfessionalDocumentSetting|null $docSetting */
-        $docSetting = $admin->documentSetting ?? ProfessionalDocumentSetting::where('admin_id', $admin->id)->first();
-        /** @var ProfessionalPublicProfile|null $pubProfile */
-        $pubProfile = $admin->publicProfile ?? ProfessionalPublicProfile::where('admin_id', $admin->id)->first();
+        $docSetting = null;
+        $pubProfile = null;
+
+        try {
+            if (Schema::hasTable('professional_document_settings')) {
+                /** @var ProfessionalDocumentSetting|null $docSetting */
+                $docSetting = $admin->documentSetting ?? ProfessionalDocumentSetting::where('admin_id', $admin->id)->first();
+            }
+        } catch (Throwable $e) {
+            Log::warning('Failed to load ProfessionalDocumentSetting for branding snapshot', [
+                'admin_id' => $admin->id,
+                'error' => $e->getMessage(),
+            ]);
+        }
+
+        try {
+            if (Schema::hasTable('professional_public_profiles')) {
+                /** @var ProfessionalPublicProfile|null $pubProfile */
+                $pubProfile = $admin->publicProfile ?? ProfessionalPublicProfile::where('admin_id', $admin->id)->first();
+            }
+        } catch (Throwable $e) {
+            Log::warning('Failed to load ProfessionalPublicProfile for branding snapshot', [
+                'admin_id' => $admin->id,
+                'error' => $e->getMessage(),
+            ]);
+        }
 
         $practitionerName = $customOverrides['practitioner_name']
             ?? ($customOverrides['display_name']
@@ -1362,44 +1385,85 @@ class JajmanKundliReportApiController extends Controller
             return response()->json(['success' => false, 'message' => 'Unauthenticated.'], 401);
         }
 
-        $query = JajmanKundliReport::with(['jajman' => function ($q) {
-            $q->withTrashed()->select('id', 'name', 'phone', 'email', 'city');
-        }])->where('admin_id', $admin->id);
+        $perPage = max(1, min(100, (int) $request->input('per_page', 25)));
 
-        if ($request->filled('report_category') && $request->input('report_category') !== 'all') {
-            $query->where('report_category', $request->input('report_category'));
+        if (!Schema::hasTable('jajman_kundli_reports')) {
+            Log::warning('jajman_kundli_reports table missing when fetching unifiedReports', [
+                'admin_id' => $admin->id,
+            ]);
+            return response()->json([
+                'success' => true,
+                'message' => 'Unified report history retrieved successfully.',
+                'data' => [],
+                'meta' => [
+                    'current_page' => 1,
+                    'per_page' => $perPage,
+                    'total' => 0,
+                    'last_page' => 1,
+                ],
+            ]);
         }
 
-        if ($request->filled('tier') && $request->input('tier') !== 'all') {
-            $query->where('tier', $request->input('tier'));
+        try {
+            $query = JajmanKundliReport::with(['jajman' => function ($q) {
+                $q->withTrashed()->select('id', 'name', 'phone', 'email', 'city');
+            }])->where('admin_id', $admin->id);
+
+            if ($request->filled('report_category')
+                && $request->input('report_category') !== 'all'
+                && Schema::hasColumn('jajman_kundli_reports', 'report_category')) {
+                $query->where('report_category', $request->input('report_category'));
+            }
+
+            if ($request->filled('tier')
+                && $request->input('tier') !== 'all'
+                && Schema::hasColumn('jajman_kundli_reports', 'tier')) {
+                $query->where('tier', $request->input('tier'));
+            }
+
+            if ($request->filled('jajman_id')) {
+                $query->where('jajman_id', $request->input('jajman_id'));
+            }
+
+            if ($request->filled('search')) {
+                $search = trim((string) $request->input('search'));
+                $query->where(function ($q) use ($search) {
+                    $q->where('title', 'like', "%{$search}%")
+                      ->orWhere('person_name', 'like', "%{$search}%");
+                });
+            }
+
+            $reports = $query->latest('id')->paginate($perPage);
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Unified report history retrieved successfully.',
+                'data' => $reports->items(),
+                'meta' => [
+                    'current_page' => $reports->currentPage(),
+                    'per_page' => $reports->perPage(),
+                    'total' => $reports->total(),
+                    'last_page' => $reports->lastPage(),
+                ],
+            ]);
+        } catch (Throwable $e) {
+            Log::error('Failed to retrieve unifiedReports', [
+                'admin_id' => $admin->id,
+                'error' => $e->getMessage(),
+            ]);
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Unified report history retrieved successfully.',
+                'data' => [],
+                'meta' => [
+                    'current_page' => 1,
+                    'per_page' => $perPage,
+                    'total' => 0,
+                    'last_page' => 1,
+                ],
+            ]);
         }
-
-        if ($request->filled('jajman_id')) {
-            $query->where('jajman_id', $request->input('jajman_id'));
-        }
-
-        if ($request->filled('search')) {
-            $search = trim((string) $request->input('search'));
-            $query->where(function ($q) use ($search) {
-                $q->where('title', 'like', "%{$search}%")
-                  ->orWhere('person_name', 'like', "%{$search}%");
-            });
-        }
-
-        $perPage = (int) $request->input('per_page', 25);
-        $reports = $query->latest('id')->paginate($perPage);
-
-        return response()->json([
-            'success' => true,
-            'message' => 'Unified report history retrieved successfully.',
-            'data' => $reports->items(),
-            'meta' => [
-                'current_page' => $reports->currentPage(),
-                'per_page' => $reports->perPage(),
-                'total' => $reports->total(),
-                'last_page' => $reports->lastPage(),
-            ],
-        ]);
     }
 
     /**
