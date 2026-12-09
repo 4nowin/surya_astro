@@ -29,10 +29,18 @@ class Admin extends Authenticatable
     protected $fillable = [
         'name',
         'email',
+        'email_verified_at',
         'password',
+        'google_id',
         'is_online',
         'is_typing',
         'fcm_token',
+    ];
+
+    protected $casts = [
+        'email_verified_at' => 'datetime',
+        'is_online' => 'boolean',
+        'is_typing' => 'boolean',
     ];
 
     /**

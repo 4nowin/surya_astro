@@ -94,6 +94,9 @@ Route::prefix('astrologer')->group(function () {
     // 🔐 Public Auth Routes
     Route::post('/astro-register', [AdminAuthController::class, 'register']);
     Route::post('/astro-login', [AdminAuthController::class, 'login']);
+    Route::post('/auth/google', [AdminAuthController::class, 'loginWithGoogle']);
+    Route::post('/auth/verify-email-otp', [AdminAuthController::class, 'verifyEmailOtp']);
+    Route::post('/auth/resend-email-otp', [AdminAuthController::class, 'resendEmailOtp'])->middleware('throttle:5,1');
 
     Route::post('/save-token', [NotificationController::class, 'saveToken']);
 
@@ -282,6 +285,8 @@ Route::prefix('public')->middleware('throttle:60,1')->group(function () {
 
 Route::post('{lang?}/login', [AuthController::class, "login"]);
 Route::post('{lang?}/register', [AuthController::class, "register"]);
+Route::post('{lang?}/auth/verify-email-otp', [AuthController::class, 'verifyEmailOtp']);
+Route::post('{lang?}/auth/resend-email-otp', [AuthController::class, 'resendEmailOtp'])->middleware('throttle:5,1');
 Route::post('{lang?}/auth/google', [AuthController::class, 'loginWithGoogle']);
 Route::get('/auth/google/redirect', [AuthController::class, 'redirectToGoogle']);
 Route::get('/auth/google/callback', [AuthController::class, 'handleGoogleCallback']);

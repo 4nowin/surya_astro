@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Services\Auth\EmailOtpService;
 use Illuminate\Http\Request;
 use App\Models\User;
 use Illuminate\Support\Facades\Hash;
@@ -11,6 +12,12 @@ use Laravel\Socialite\Facades\Socialite;
 
 class AuthController extends Controller
 {
+  private EmailOtpService $otpService;
+
+  public function __construct(?EmailOtpService $otpService = null)
+  {
+    $this->otpService = $otpService ?? app(EmailOtpService::class);
+  }
 
   private function authResponse(User $user, string $token)
   {
@@ -60,6 +67,7 @@ class AuthController extends Controller
     $user = User::create([
       'name' => trim($request->name),
       'email' => $email,
+      'email_verified_at' => null,
       'password' => Hash::make($request->password),
       'language' => $lang,
       'wallet_balance' => 0.00,
@@ -72,37 +80,124 @@ class AuthController extends Controller
       $referrer = User::where('referral_code', trim($request->input('referred_by')))->first();
       if ($referrer) {
         $user->referred_by = $referrer->referral_code;
-        $referrer->wallet_balance += 10; // referral reward
-        $referrer->save();
         $user->save();
+      }
+    }
+
+    $this->otpService->sendOtp($email, 'user', $user->name);
+
+    return response()->json([
+      'success' => true,
+      'requires_verification' => true,
+      'email' => $user->email,
+      'message' => 'Registration successful. Please verify your email with the OTP sent to your email address.',
+    ], 201);
+  }
+
+  public function verifyEmailOtp($lang = 'en', Request $request)
+  {
+    $validator = \Illuminate\Support\Facades\Validator::make($request->all(), [
+      'email' => 'required|string|email',
+      'otp' => 'required|string|size:6',
+    ]);
+
+    if ($validator->fails()) {
+      return response()->json([
+        'success' => false,
+        'message' => $validator->errors()->first(),
+        'errors' => $validator->errors(),
+      ], 422);
+    }
+
+    $email = strtolower(trim($request->email));
+    $user = User::where('email', $email)->first();
+
+    if (!$user) {
+      return response()->json([
+        'success' => false,
+        'message' => 'User not found',
+      ], 404);
+    }
+
+    if ($user->email_verified_at !== null) {
+      return response()->json([
+        'success' => false,
+        'message' => 'Email is already verified. Please log in.',
+      ], 422);
+    }
+
+    $result = $this->otpService->verifyOtp($email, 'user', $request->otp);
+    if (!$result['valid']) {
+      return response()->json([
+        'success' => false,
+        'error_code' => $result['code'],
+        'message' => $result['message'],
+      ], $result['status']);
+    }
+
+    $user->email_verified_at = now();
+    $user->language = $lang;
+    $user->save();
+
+    if (!empty($user->referred_by)) {
+      $referrer = User::where('referral_code', $user->referred_by)->first();
+      if ($referrer && $referrer->id !== $user->id) {
+        $referrer->wallet_balance += 10;
+        $referrer->save();
       }
     }
 
     $token = $user->createToken('authToken')->plainTextToken;
 
+    return $this->authResponse($user, $token);
+  }
+
+  public function resendEmailOtp($lang = 'en', Request $request)
+  {
+    $validator = \Illuminate\Support\Facades\Validator::make($request->all(), [
+      'email' => 'required|string|email',
+    ]);
+
+    if ($validator->fails()) {
+      return response()->json([
+        'success' => false,
+        'message' => $validator->errors()->first(),
+        'errors' => $validator->errors(),
+      ], 422);
+    }
+
+    $email = strtolower(trim($request->email));
+    $user = User::where('email', $email)->first();
+
+    if (!$user) {
+      return response()->json([
+        'success' => false,
+        'message' => 'User not found',
+      ], 404);
+    }
+
+    if ($user->email_verified_at !== null) {
+      return response()->json([
+        'success' => false,
+        'message' => 'Email is already verified.',
+      ], 422);
+    }
+
+    $result = $this->otpService->sendOtp($email, 'user', $user->name);
+    if (!$result['sent']) {
+      return response()->json([
+        'success' => false,
+        'error_code' => 'cooldown_active',
+        'retry_after' => $result['retry_after'],
+        'message' => "Please wait {$result['retry_after']} seconds before requesting a new code.",
+      ], 429);
+    }
+
     return response()->json([
       'success' => true,
-      'message' => 'Registration successful',
-      'token' => $token,
-      'user' => [
-        'id' => $user->id,
-        'name' => $user->name,
-        'language' => $user->language,
-        'wallet_balance' => $user->wallet_balance,
-        'email' => $user->email,
-        'mobile' => $user->mobile,
-        'gender' => $user->gender,
-        'birth_time' => $user->birth_time,
-        'date_of_birth' => $user->date_of_birth,
-        'place_of_birth' => $user->place_of_birth,
-        'country' => $user->country,
-        'role' => $user->role,
-        'status' => $user->status,
-        'fcm_token' => $user->fcm_token,
-        'referral_code' => $user->referral_code,
-        'profile_image' => $user->profile_image,
-      ]
-    ], 201);
+      'message' => 'Verification code sent successfully.',
+      'expires_in' => $result['expires_in'],
+    ], 200);
   }
 
   public function login($lang = 'en', Request $request)
@@ -136,6 +231,15 @@ class AuthController extends Controller
       return response()->json([
         'success' => false,
         'message' => 'Your account has been blocked. Contact support.'
+      ], 403);
+    }
+
+    if ($user->email_verified_at === null) {
+      return response()->json([
+        'success' => false,
+        'error_code' => 'email_not_verified',
+        'email' => $user->email,
+        'message' => 'Please verify your email address before logging in.',
       ], 403);
     }
 
@@ -206,6 +310,11 @@ class AuthController extends Controller
         'language' => $lang,
       ]
     );
+
+    if ($user->email_verified_at === null) {
+      $user->email_verified_at = now();
+      $user->save();
+    }
 
     if (!$user->referral_code) {
       $user->referral_code = User::generateReferralCode();
