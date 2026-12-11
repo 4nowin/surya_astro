@@ -11,6 +11,53 @@ class ChatServiceProvisioner
 {
     public const DEFAULT_BASE_PRICE = 0.10;
     public const DEFAULT_MAX_CHARS = 1000;
+    public const DEFAULT_FREE_MESSAGES_LIMIT = 5;
+
+    /**
+     * Resolve the active chat consultation service deterministically for an admin.
+     * Returns an active service matching optional $serviceId first, otherwise the
+     * first active chat service for the admin.
+     */
+    public function resolveActiveChatService(int $adminId, ?int $serviceId = null): ?ProfessionalService
+    {
+        $chatScope = function ($q): void {
+            $q->where('offering_type', 'chat')
+              ->orWhere('pricing_model', 'per_message')
+              ->orWhereJsonContains('delivery_methods', 'chat');
+        };
+
+        if ($serviceId !== null) {
+            $preferred = ProfessionalService::where('admin_id', $adminId)
+                ->where('id', $serviceId)
+                ->where('is_active', true)
+                ->where($chatScope)
+                ->first();
+            if ($preferred) {
+                return $preferred;
+            }
+        }
+
+        return ProfessionalService::where('admin_id', $adminId)
+            ->where('is_active', true)
+            ->where($chatScope)
+            ->orderByRaw("CASE WHEN offering_type = 'chat' THEN 0 WHEN pricing_model = 'per_message' THEN 1 ELSE 2 END")
+            ->orderBy('id')
+            ->first();
+    }
+
+    /**
+     * Check whether the admin has any chat service configured (active or inactive).
+     */
+    public function hasAnyChatService(int $adminId): bool
+    {
+        return ProfessionalService::where('admin_id', $adminId)
+            ->where(function ($q) {
+                $q->where('offering_type', 'chat')
+                  ->orWhere('pricing_model', 'per_message')
+                  ->orWhereJsonContains('delivery_methods', 'chat');
+            })
+            ->exists();
+    }
 
     /**
      * Ensure the admin/astrologer has a default Chat Consultation service configured.
@@ -39,6 +86,7 @@ class ChatServiceProvisioner
                 'is_active' => true,
                 'is_public' => true,
                 'is_free_chat' => false,
+                'free_messages_limit' => self::DEFAULT_FREE_MESSAGES_LIMIT,
                 'max_message_characters' => self::DEFAULT_MAX_CHARS,
             ]);
             return $existing;
@@ -59,6 +107,7 @@ class ChatServiceProvisioner
             'is_active' => true,
             'is_public' => true,
             'is_free_chat' => false,
+            'free_messages_limit' => self::DEFAULT_FREE_MESSAGES_LIMIT,
             'max_message_characters' => self::DEFAULT_MAX_CHARS,
             'preparation_instructions' => 'Please have your birth date, time, and birthplace ready before initiating the chat.',
         ]);

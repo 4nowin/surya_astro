@@ -189,20 +189,18 @@ class ChatApiController extends Controller
                 }
             }
 
-            $chatService = ProfessionalService::where('admin_id', $session->admin_id)
-                ->where(function ($q) {
-                    $q->where('offering_type', 'chat')
-                      ->orWhere('pricing_model', 'per_message')
-                      ->orWhereJsonContains('delivery_methods', 'chat');
-                })
-                ->first();
+            $provisioner = app(\App\Services\Chat\ChatServiceProvisioner::class);
+            $sessionServiceId = isset($session->service_id) ? (int) $session->service_id : null;
+            $chatService = $session->admin_id
+                ? $provisioner->resolveActiveChatService((int) $session->admin_id, $sessionServiceId)
+                : null;
 
-            // Auto-provision default chat service if missing for registered admin
-            if (!$chatService && $session->admin_id) {
-                $chatService = app(\App\Services\Chat\ChatServiceProvisioner::class)->provisionForAdmin((int) $session->admin_id);
+            // Auto-provision default chat service ONLY if this admin has never configured any chat service
+            if (!$chatService && $session->admin_id && !$provisioner->hasAnyChatService((int) $session->admin_id)) {
+                $chatService = $provisioner->provisionForAdmin((int) $session->admin_id);
             }
 
-            // Do not silently substitute fallback pricing when service is unconfigured or disabled
+            // Do not silently substitute fallback pricing when all chat services are inactive or missing
             if (!$chatService || !$chatService->is_active) {
                 return response()->json([
                     'success' => false,
@@ -273,15 +271,16 @@ class ChatApiController extends Controller
                         ->lockForUpdate()
                         ->first();
 
+                    $freeLimit = max(0, (int) ($chatService->free_messages_limit ?? 5));
                     $isExplicitFree = (bool) $chatService->is_free_chat;
-                    $hasIntroductoryFree = !$isExplicitFree && ($allowance->free_messages_used < 5);
+                    $hasIntroductoryFree = !$isExplicitFree && ($allowance->free_messages_used < $freeLimit);
 
                     if ($isExplicitFree) {
                         $billingType = 'explicit_free';
                         $basePrice = 0.00;
                         $platformMarkup = 0.00;
                         $customerPrice = 0.00;
-                        $freeRemaining = max(0, 5 - (int) $allowance->free_messages_used);
+                        $freeRemaining = max(0, $freeLimit - (int) $allowance->free_messages_used);
                     } elseif ($hasIntroductoryFree) {
                         $billingType = 'introductory_free';
                         $basePrice = 0.00;
@@ -290,7 +289,7 @@ class ChatApiController extends Controller
 
                         // Increment allowance only for accepted paid-service message
                         $allowance->increment('free_messages_used');
-                        $freeRemaining = max(0, 5 - (int) $allowance->free_messages_used);
+                        $freeRemaining = max(0, $freeLimit - (int) $allowance->free_messages_used);
                     } else {
                         $billingType = 'paid';
                         $breakdown = $this->pricingService->calculateServicePrice($chatService->price, false);
@@ -556,22 +555,20 @@ class ChatApiController extends Controller
             return response()->json(['success' => false, 'message' => 'Astrologer not found.'], 404);
         }
 
-        $chatService = ProfessionalService::where('admin_id', $astrologer->admin_id)
-            ->where(function ($q) {
-                $q->where('offering_type', 'chat')
-                  ->orWhere('pricing_model', 'per_message')
-                  ->orWhereJsonContains('delivery_methods', 'chat');
-            })
-            ->first();
+        $provisioner = app(\App\Services\Chat\ChatServiceProvisioner::class);
+        $chatService = $astrologer->admin_id
+            ? $provisioner->resolveActiveChatService((int) $astrologer->admin_id)
+            : null;
 
-        if (!$chatService && $astrologer->admin_id) {
-            $chatService = app(\App\Services\Chat\ChatServiceProvisioner::class)->provisionForAdmin((int) $astrologer->admin_id);
+        if (!$chatService && $astrologer->admin_id && !$provisioner->hasAnyChatService((int) $astrologer->admin_id)) {
+            $chatService = $provisioner->provisionForAdmin((int) $astrologer->admin_id);
         }
 
         $isEnabled = (bool) ($chatService && $chatService->is_active);
         $isFreeChat = (bool) ($chatService && $chatService->is_free_chat);
         $basePrice = $chatService ? (float) $chatService->price : 0.00;
         $maxChars = $chatService ? (int) ($chatService->max_message_characters ?? 1000) : 1000;
+        $freeLimit = $chatService ? max(0, (int) ($chatService->free_messages_limit ?? 5)) : 5;
 
         $breakdown = $this->pricingService->calculateServicePrice($basePrice, $isFreeChat);
 
@@ -588,7 +585,7 @@ class ChatApiController extends Controller
             $freeMessagesUsed = $allowance ? (int) $allowance->free_messages_used : 0;
         }
 
-        $freeMessagesRemaining = max(0, 5 - $freeMessagesUsed);
+        $freeMessagesRemaining = max(0, $freeLimit - $freeMessagesUsed);
         $userWalletBalance = $actor instanceof User ? (float) $actor->wallet_balance : 0.00;
         $canSendMessage = $isEnabled && ($isFreeChat || $freeMessagesRemaining > 0 || $userWalletBalance >= $breakdown['customer_price']);
 
@@ -603,7 +600,7 @@ class ChatApiController extends Controller
                 'platform_markup' => $breakdown['platform_markup'],
                 'customer_price' => $breakdown['customer_price'],
                 'currency' => 'INR',
-                'free_messages_total' => 5,
+                'free_messages_total' => $freeLimit,
                 'free_messages_used' => $freeMessagesUsed,
                 'free_messages_remaining' => $freeMessagesRemaining,
                 'max_message_characters' => $maxChars,

@@ -35,6 +35,7 @@ class ProfessionalService extends Model
         'preparation_instructions',
         'additional_info',
         'is_free_chat',
+        'free_messages_limit',
         'max_message_characters',
         'delivery_timeframe_days',
     ];
@@ -49,6 +50,7 @@ class ProfessionalService extends Model
         'is_active' => 'boolean',
         'is_public' => 'boolean',
         'is_free_chat' => 'boolean',
+        'free_messages_limit' => 'integer',
         'max_message_characters' => 'integer',
         'delivery_timeframe_days' => 'integer',
     ];

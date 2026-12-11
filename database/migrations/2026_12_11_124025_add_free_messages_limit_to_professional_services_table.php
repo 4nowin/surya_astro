@@ -1,0 +1,32 @@
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    /**
+     * Run the migrations.
+     */
+    public function up(): void
+    {
+        if (!Schema::hasColumn('professional_services', 'free_messages_limit')) {
+            Schema::table('professional_services', function (Blueprint $table) {
+                $table->unsignedInteger('free_messages_limit')->default(5)->after('is_free_chat');
+            });
+        }
+    }
+
+    /**
+     * Reverse the migrations.
+     */
+    public function down(): void
+    {
+        if (Schema::hasColumn('professional_services', 'free_messages_limit')) {
+            Schema::table('professional_services', function (Blueprint $table) {
+                $table->dropColumn('free_messages_limit');
+            });
+        }
+    }
+};

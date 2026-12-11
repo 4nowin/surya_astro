@@ -680,4 +680,174 @@ class ChatMonetizationTest extends TestCase
                 'message' => 'Chat consultation service is currently not available for this astrologer.',
             ]);
     }
+
+    public function test_astrologer_with_one_inactive_and_one_active_chat_service_allows_consumer_chat(): void
+    {
+        Sanctum::actingAs($this->user);
+
+        // Deactivate the first (provisioned) chat service
+        $firstService = ProfessionalService::where('admin_id', $this->adminA->id)
+            ->where('offering_type', 'chat')
+            ->first();
+        $this->assertNotNull($firstService);
+        $firstService->update(['is_active' => false]);
+
+        // Create a second active chat service for the same astrologer
+        ProfessionalService::create([
+            'admin_id' => $this->adminA->id,
+            'name' => 'Vedic Chat Consultation v2',
+            'category' => 'astrologer',
+            'offering_type' => 'chat',
+            'pricing_model' => 'per_message',
+            'price' => 10.00,
+            'currency' => 'INR',
+            'duration_minutes' => 30,
+            'delivery_methods' => ['chat'],
+            'is_active' => true,
+            'is_free_chat' => false,
+            'free_messages_limit' => 5,
+            'max_message_characters' => 1000,
+        ]);
+
+        $session = ChatSession::create([
+            'admin_id' => $this->adminA->id,
+            'astrologer_id' => $this->astrologerA->id,
+            'user_id' => $this->user->id,
+            'started_at' => now(),
+        ]);
+
+        // Consumer must be able to send message without 422
+        $res = $this->postJson('/api/chat/message/send', [
+            'chat_session_id' => $session->id,
+            'message' => 'Namaste, second chat service is active',
+            'client_nonce' => 'nonce-two-services-1',
+        ]);
+
+        $res->assertStatus(201)
+            ->assertJson([
+                'success' => true,
+                'billing' => [
+                    'billing_type' => 'introductory_free',
+                    'customer_price' => 0.0,
+                    'free_messages_remaining' => 4,
+                ],
+            ]);
+    }
+
+    public function test_practitioner_can_create_and_update_chat_service_with_custom_free_messages_limit(): void
+    {
+        Sanctum::actingAs($this->adminA, ['*']);
+
+        // Default free_messages_limit = 5 when omitted
+        $createDefaultRes = $this->postJson('/api/astrologer/services', [
+            'name' => 'Default Free Limit Chat',
+            'category' => 'astrologer',
+            'offering_type' => 'chat',
+            'pricing_model' => 'per_message',
+            'price' => 10,
+            'delivery_methods' => ['chat'],
+            'is_active' => true,
+        ]);
+        $createDefaultRes->assertStatus(201)
+            ->assertJsonPath('data.free_messages_limit', 5);
+
+        // Custom free_messages_limit = 2
+        $createCustomRes = $this->postJson('/api/astrologer/services', [
+            'name' => 'Custom Free Limit Chat',
+            'category' => 'astrologer',
+            'offering_type' => 'chat',
+            'pricing_model' => 'per_message',
+            'price' => 20,
+            'delivery_methods' => ['chat'],
+            'is_active' => true,
+            'free_messages_limit' => 2,
+        ]);
+        $createCustomRes->assertStatus(201)
+            ->assertJsonPath('data.free_messages_limit', 2);
+
+        $serviceId = $createCustomRes->json('data.id');
+
+        // Update free_messages_limit to 8
+        $updateRes = $this->putJson("/api/astrologer/services/{$serviceId}", [
+            'free_messages_limit' => 8,
+        ]);
+        $updateRes->assertStatus(200)
+            ->assertJsonPath('data.free_messages_limit', 8);
+    }
+
+    public function test_custom_free_messages_limit_enforces_20_percent_markup_after_exhaustion(): void
+    {
+        // Configure Astrologer A with ₹10/message and custom free_messages_limit = 2
+        $service = ProfessionalService::where('admin_id', $this->adminA->id)
+            ->where('offering_type', 'chat')
+            ->first();
+        $service->update([
+            'price' => 10.00,
+            'is_free_chat' => false,
+            'free_messages_limit' => 2,
+            'is_active' => true,
+        ]);
+
+        // Give user ₹15.00 (enough for 1 paid message at ₹12.00 = ₹10 + 20% = ₹12, not enough for 2nd)
+        $this->user->update(['wallet_balance' => 15.00]);
+
+        Sanctum::actingAs($this->user);
+
+        $startRes = $this->postJson('/api/chat/start-session', [
+            'admin_id' => $this->adminA->id,
+            'astrologer_id' => $this->astrologerA->id,
+        ]);
+        $startRes->assertStatus(200);
+        $sessionId = $startRes->json('chat_session_id');
+
+        // First 2 messages are free
+        for ($i = 1; $i <= 2; $i++) {
+            $res = $this->postJson('/api/chat/message/send', [
+                'chat_session_id' => $sessionId,
+                'message' => "Free message {$i}",
+                'client_nonce' => "nonce-custom-free-{$i}",
+            ]);
+            $res->assertStatus(201)
+                ->assertJson([
+                    'billing' => [
+                        'billing_type' => 'introductory_free',
+                        'customer_price' => 0.0,
+                        'free_messages_remaining' => 2 - $i,
+                    ],
+                ]);
+        }
+        $this->assertEquals(15.00, (float) $this->user->fresh()->wallet_balance);
+
+        // 3rd message charges ₹10 + 20% = ₹12.00
+        $paidRes = $this->postJson('/api/chat/message/send', [
+            'chat_session_id' => $sessionId,
+            'message' => 'Paid message 3',
+            'client_nonce' => 'nonce-custom-paid-3',
+        ]);
+        $paidRes->assertStatus(201)
+            ->assertJson([
+                'billing' => [
+                    'billing_type' => 'paid',
+                    'base_price' => 10.0,
+                    'platform_markup' => 2.0,
+                    'customer_price' => 12.0,
+                    'free_messages_remaining' => 0,
+                ],
+            ]);
+        $this->assertEquals(3.00, (float) $this->user->fresh()->wallet_balance);
+
+        // 4th message fails cleanly with 402 insufficient_balance
+        $failRes = $this->postJson('/api/chat/message/send', [
+            'chat_session_id' => $sessionId,
+            'message' => 'Paid message 4',
+            'client_nonce' => 'nonce-custom-paid-4',
+        ]);
+        $failRes->assertStatus(402)
+            ->assertJson([
+                'success' => false,
+                'error' => 'insufficient_balance',
+                'required_amount' => 12.0,
+                'wallet_balance' => 3.0,
+            ]);
+    }
 }
