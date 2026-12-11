@@ -14,8 +14,9 @@ class CustomerConsentApiController extends Controller
      * 1. GET /api/customer/consent/{adminId}
      * Check consent status for a specific astrologer (admin_id).
      */
-    public function getConsent(Request $request, int $adminId)
+    public function getConsent(Request $request, int|string ...$args)
     {
+        $adminId = (int) ($request->route('adminId') ?? end($args));
         $user = $request->user();
         $sessionId = $request->query('session_id') ? (int) $request->query('session_id') : null;
 

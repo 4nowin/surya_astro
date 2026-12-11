@@ -141,10 +141,14 @@ class ChatBroadcaster
             $published = false;
 
             if ($this->ablyClient !== null && isset($this->ablyClient->channels)) {
-                $channel = $this->ablyClient->channels->get($channelName);
-                $channel->publish('message.created', $payload);
-                $published = true;
-                $httpStatus = 201;
+                try {
+                    $channel = $this->ablyClient->channels->get($channelName);
+                    $channel->publish('message.created', $payload);
+                    $published = true;
+                    $httpStatus = 201;
+                } catch (\Throwable $sdkError) {
+                    Log::warning("[ABLY-DIAG-LARAVEL] Injected Ably client publish fallback: " . $sdkError->getMessage());
+                }
             } elseif (class_exists(\Ably\AblyRest::class)) {
                 try {
                     $client = $this->getAblyClient();
@@ -173,9 +177,7 @@ class ChatBroadcaster
                             ->connectTimeout($connectTimeout)
                             ->timeout($timeout)
                             ->withOptions([
-                                'curl' => [
-                                    CURLOPT_IPRESOLVE => CURL_IPRESOLVE_V4,
-                                ],
+                                'force_ip_resolve' => 'v4',
                             ])
                             ->retry(2, 250, throw: false)
                             ->post("https://{$host}/channels/{$channelName}/messages", [

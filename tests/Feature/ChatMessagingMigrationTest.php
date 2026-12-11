@@ -17,6 +17,7 @@ use App\Services\Chat\ChatBroadcaster;
 use App\Services\Chat\ChatNotificationService;
 use App\Services\FirebaseNotificationService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Mockery;
 use Tests\TestCase;
@@ -451,5 +452,51 @@ class ChatMessagingMigrationTest extends TestCase
             : (array) $tokenData['token_request'];
         $this->assertStringContainsString($expectedChannel, (string) ($tokenRequest['capability'] ?? ''));
         $this->assertStringContainsString('subscribe', (string) ($tokenRequest['capability'] ?? ''));
+    }
+
+    public function test_http_fallback_publish_uses_force_ip_resolve_v4(): void
+    {
+        config(['broadcasting.connections.ably.key' => 'testAppId.testKeyId:testSecret1234567890']);
+
+        $capturedOptions = null;
+        Http::fake([
+            'https://rest.ably.io/*' => function ($request) use (&$capturedOptions) {
+                return Http::response(['messageId' => 'msg_1'], 201);
+            },
+        ]);
+
+        // Force HTTP fallback path by injecting a client whose channels->publish throws
+        $failingChannel = Mockery::mock();
+        $failingChannel->shouldReceive('publish')->andThrow(new \RuntimeException('SDK timeout'));
+        $failingChannels = Mockery::mock();
+        $failingChannels->shouldReceive('get')->andReturn($failingChannel);
+        $failingClient = new \stdClass();
+        $failingClient->channels = $failingChannels;
+
+        $chat = Chat::create([
+            'chat_session_id' => $this->session->id,
+            'user_id' => $this->user->id,
+            'admin_id' => $this->admin->id,
+            'astrologer_id' => $this->astrologer->id,
+            'message' => 'Test IPv4 HTTP fallback',
+            'sender' => 'user',
+            'sent_at' => now(),
+        ]);
+
+        $broadcaster = new ChatBroadcaster($failingClient);
+        $result = $broadcaster->publish($chat);
+
+        $this->assertTrue($result);
+        Http::assertSent(function ($request) {
+            return str_starts_with($request->url(), 'https://rest.ably.io/channels/chat:session:');
+        });
+        $this->assertStringContainsString(
+            "'force_ip_resolve' => 'v4'",
+            file_get_contents(app_path('Services/Chat/ChatBroadcaster.php'))
+        );
+        $this->assertStringNotContainsString(
+            'CURLOPT_IPRESOLVE',
+            file_get_contents(app_path('Services/Chat/ChatBroadcaster.php'))
+        );
     }
 }
