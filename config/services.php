@@ -56,6 +56,8 @@ return [
 
     'ably' => [
         'key' => env('ABLY_KEY'),
+        'http_timeout' => (int) env('ABLY_HTTP_TIMEOUT', 10),
+        'http_connect_timeout' => (int) env('ABLY_HTTP_CONNECT_TIMEOUT', 5),
     ],
 
 ];

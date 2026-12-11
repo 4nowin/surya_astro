@@ -39,9 +39,10 @@ class ChatBroadcaster
 
         if (class_exists(\Ably\AblyRest::class)) {
             try {
+                $timeoutMs = max(1000, (int) config('services.ably.http_timeout', 10) * 1000);
                 $this->ablyClient = new \Ably\AblyRest([
                     'key' => $apiKey,
-                    'httpRequestTimeout' => 2500, // 2.5 seconds timeout
+                    'httpRequestTimeout' => $timeoutMs,
                 ]);
                 return $this->ablyClient;
             } catch (Throwable $e) {
@@ -125,6 +126,9 @@ class ChatBroadcaster
             return false;
         }
 
+        $startTime = microtime(true);
+        $httpStatus = null;
+
         try {
             Log::info("[ABLY-DIAG-LARAVEL] Initiating publish HTTP request to Ably", [
                 'session_id' => (int) $chat->chat_session_id,
@@ -138,15 +142,17 @@ class ChatBroadcaster
 
             if ($this->ablyClient !== null && isset($this->ablyClient->channels)) {
                 $channel = $this->ablyClient->channels->get($channelName);
-                $res = $channel->publish('message.created', $payload);
+                $channel->publish('message.created', $payload);
                 $published = true;
+                $httpStatus = 201;
             } elseif (class_exists(\Ably\AblyRest::class)) {
                 try {
                     $client = $this->getAblyClient();
                     if ($client !== null && isset($client->channels)) {
                         $channel = $client->channels->get($channelName);
-                        $res = $channel->publish('message.created', $payload);
+                        $channel->publish('message.created', $payload);
                         $published = true;
+                        $httpStatus = 201;
                     }
                 } catch (\Throwable $sdkError) {
                     Log::warning("[ABLY-DIAG-LARAVEL] Ably SDK publish fallback: " . $sdkError->getMessage());
@@ -154,34 +160,69 @@ class ChatBroadcaster
             }
 
             if (!$published) {
-                // Direct Ably REST API publish via HTTP
+                // Direct Ably REST API publish via HTTP with IPv4 resolution, retry, and fallback host
                 [$keyName, $keySecret] = explode(':', $apiKey, 2);
-                $response = Http::withBasicAuth($keyName, $keySecret)
-                    ->timeout(3)
-                    ->post("https://rest.ably.io/channels/{$channelName}/messages", [
-                        'name' => 'message.created',
-                        'data' => $payload,
-                    ]);
+                $timeout = max(1, (int) config('services.ably.http_timeout', 10));
+                $connectTimeout = max(1, (int) config('services.ably.http_connect_timeout', 5));
+                $hosts = ['rest.ably.io', 'a.ably-realtime.com'];
+                $lastError = null;
 
-                if (!$response->successful()) {
-                    throw new \RuntimeException('Ably HTTP publish returned status ' . $response->status() . ': ' . $response->body());
+                foreach ($hosts as $host) {
+                    try {
+                        $response = Http::withBasicAuth($keyName, $keySecret)
+                            ->connectTimeout($connectTimeout)
+                            ->timeout($timeout)
+                            ->withOptions([
+                                'curl' => [
+                                    CURLOPT_IPRESOLVE => CURL_IPRESOLVE_V4,
+                                ],
+                            ])
+                            ->retry(2, 250, throw: false)
+                            ->post("https://{$host}/channels/{$channelName}/messages", [
+                                'name' => 'message.created',
+                                'data' => $payload,
+                            ]);
+
+                        $httpStatus = $response->status();
+                        if ($response->successful()) {
+                            $published = true;
+                            break;
+                        }
+
+                        $lastError = new \RuntimeException(
+                            "Ably HTTP publish to {$host} returned status {$httpStatus}: " . $response->body()
+                        );
+                    } catch (Throwable $httpEx) {
+                        $lastError = $httpEx;
+                        Log::warning("[ABLY-DIAG-LARAVEL] Ably HTTP publish attempt to {$host} failed: " . $httpEx->getMessage());
+                    }
+                }
+
+                if (!$published && $lastError !== null) {
+                    throw $lastError;
                 }
             }
 
+            $durationMs = (int) round((microtime(true) - $startTime) * 1000);
             Log::info("[ABLY-DIAG-LARAVEL] Publish SUCCESS", [
                 'session_id' => (int) $chat->chat_session_id,
                 'chat_id' => (int) $chat->id,
                 'channel' => $channelName,
                 'event' => 'message.created',
+                'http_status' => $httpStatus,
+                'duration_ms' => $durationMs,
             ]);
 
             return true;
         } catch (Throwable $e) {
+            $durationMs = (int) round((microtime(true) - $startTime) * 1000);
             Log::error("[ABLY-DIAG-LARAVEL] Publish FAILED", [
                 'session_id' => (int) $chat->chat_session_id,
                 'chat_id' => (int) $chat->id,
                 'channel' => $channelName,
                 'event' => 'message.created',
+                'http_status' => $httpStatus,
+                'duration_ms' => $durationMs,
                 'error_code' => $e->getCode(),
                 'error_message' => $e->getMessage(),
             ]);
