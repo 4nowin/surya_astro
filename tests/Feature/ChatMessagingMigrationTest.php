@@ -387,4 +387,69 @@ class ChatMessagingMigrationTest extends TestCase
         $exitCode = $this->artisan('chat:retry-broadcasts', ['--limit' => 10]);
         $exitCode->assertExitCode(0);
     }
+
+    public function test_consumer_message_publishes_symmetric_ably_payload_and_channel(): void
+    {
+        config(['broadcasting.connections.ably.key' => 'testAppId.testKeyId:testSecret1234567890']);
+
+        $expectedChannel = 'chat:session:' . $this->session->id;
+        $capturedPayload = null;
+
+        $mockChannel = Mockery::mock();
+        $mockChannel->shouldReceive('publish')
+            ->once()
+            ->withArgs(function (string $eventName, array $payload) use (&$capturedPayload) {
+                $capturedPayload = $payload;
+                return $eventName === 'message.created';
+            })
+            ->andReturnTrue();
+
+        $mockChannels = Mockery::mock();
+        $mockChannels->shouldReceive('get')
+            ->once()
+            ->with($expectedChannel)
+            ->andReturn($mockChannel);
+
+        $mockAblyClient = new \stdClass();
+        $mockAblyClient->channels = $mockChannels;
+
+        $this->app->instance(ChatBroadcaster::class, new ChatBroadcaster($mockAblyClient));
+
+        $nonce = (string) Str::uuid();
+        Sanctum::actingAs($this->user);
+
+        $response = $this->postJson('/api/en/chat/message/send', [
+            'chat_session_id' => $this->session->id,
+            'message' => 'Namaste Pandit Ji, testing live Ably delivery',
+            'client_nonce' => $nonce,
+        ]);
+
+        $response->assertStatus(201)
+            ->assertJson([
+                'success' => true,
+                'broadcast_live' => true,
+            ]);
+
+        $this->assertNotNull($capturedPayload);
+        $this->assertSame((int) $this->session->id, $capturedPayload['chat_session_id']);
+        $this->assertSame('user', $capturedPayload['sender']);
+        $this->assertSame((int) $this->user->id, $capturedPayload['sender_id']);
+        $this->assertSame((int) $this->user->id, $capturedPayload['user_id']);
+        $this->assertSame((int) $this->admin->id, $capturedPayload['admin_id']);
+        $this->assertSame((int) $this->astrologer->id, $capturedPayload['astrologer_id']);
+        $this->assertSame('Namaste Pandit Ji, testing live Ably delivery', $capturedPayload['message']);
+        $this->assertSame($nonce, $capturedPayload['client_nonce']);
+        $this->assertArrayHasKey('id', $capturedPayload);
+        $this->assertArrayHasKey('sent_at', $capturedPayload);
+
+        // Verify Pandit Setu (Admin) receives subscribe capability on the exact same channel
+        $ablyAuth = app(AblyAuthService::class);
+        $tokenData = $ablyAuth->createTokenRequestForSession($this->admin, $this->session->id);
+        $this->assertSame($expectedChannel, $tokenData['channel_name']);
+        $tokenRequest = is_array($tokenData['token_request'])
+            ? $tokenData['token_request']
+            : (array) $tokenData['token_request'];
+        $this->assertStringContainsString($expectedChannel, (string) ($tokenRequest['capability'] ?? ''));
+        $this->assertStringContainsString('subscribe', (string) ($tokenRequest['capability'] ?? ''));
+    }
 }
