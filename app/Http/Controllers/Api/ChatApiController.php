@@ -556,9 +556,19 @@ class ChatApiController extends Controller
         }
 
         $provisioner = app(\App\Services\Chat\ChatServiceProvisioner::class);
-        $chatService = $astrologer->admin_id
-            ? $provisioner->resolveActiveChatService((int) $astrologer->admin_id)
-            : null;
+        $requestedServiceId = $request->query('service_id') ? (int) $request->query('service_id') : null;
+        $requestedDiscipline = $request->query('discipline');
+
+        $chatService = null;
+        if ($astrologer->admin_id) {
+            if ($requestedServiceId !== null) {
+                $chatService = $provisioner->resolveActiveChatService((int) $astrologer->admin_id, $requestedServiceId);
+            } elseif (!empty($requestedDiscipline)) {
+                $chatService = $provisioner->resolveActiveChatServiceForDiscipline((int) $astrologer->admin_id, (string) $requestedDiscipline);
+            } else {
+                $chatService = $provisioner->resolveActiveChatService((int) $astrologer->admin_id);
+            }
+        }
 
         if (!$chatService && $astrologer->admin_id && !$provisioner->hasAnyChatService((int) $astrologer->admin_id)) {
             $chatService = $provisioner->provisionForAdmin((int) $astrologer->admin_id);
@@ -594,6 +604,7 @@ class ChatApiController extends Controller
             'data' => [
                 'astrologer_id' => (int) $astrologer->id,
                 'admin_id' => (int) $astrologer->admin_id,
+                'service_id' => $chatService?->id ? (int) $chatService->id : null,
                 'is_enabled' => $isEnabled,
                 'is_free_chat' => $isFreeChat,
                 'astrologer_base_price' => $breakdown['base_price'],
@@ -620,6 +631,10 @@ class ChatApiController extends Controller
         $resolvedSessionId = (int) ($request->route('sessionId') ?? $request->route('chat_session_id') ?? end($args));
         $authData = $this->authorizeSessionParticipant($request, $resolvedSessionId);
         $session = $authData['session'];
+
+        if ($session->service_id && !$request->query('service_id')) {
+            $request->query->set('service_id', (string) $session->service_id);
+        }
 
         return $this->getChatPricing($request, $session->astrologer_id);
     }

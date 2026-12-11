@@ -11,6 +11,8 @@ use App\Models\Chat;
 use App\Models\Order;
 use App\Models\Payment;
 use App\Models\ChatSession;
+use App\Services\Chat\ChatServiceProvisioner;
+use App\Services\Pricing\PricingService;
 
 class AstrologerController extends Controller
 {
@@ -32,7 +34,11 @@ class AstrologerController extends Controller
 
     // Optional specialisation / expertise filter
     $expertise = $request->query('expertise') ?? $request->query('specialisation');
-    if (!empty($expertise)) {
+    $disciplineParam = $request->query('discipline');
+    $strictDisciplineFilter = !empty($disciplineParam);
+    $canonicalDiscipline = ChatServiceProvisioner::normalizeDiscipline($disciplineParam ?: $expertise);
+
+    if (!empty($expertise) && !$strictDisciplineFilter) {
       $expertiseStr = trim($expertise);
 
       // Supported taxonomy mapping (canonical => aliases)
@@ -85,12 +91,49 @@ class AstrologerController extends Controller
       ->orderBy('price', 'asc')
       ->get();
 
-    if ($astrologers->isEmpty()) {
+    $provisioner = app(ChatServiceProvisioner::class);
+    $pricingService = app(PricingService::class);
+
+    $filtered = $astrologers->map(function ($astrologer) use ($canonicalDiscipline, $strictDisciplineFilter, $provisioner, $pricingService) {
+      $matchedService = null;
+      if ($astrologer->admin_id) {
+        $matchedService = $canonicalDiscipline !== null
+          ? $provisioner->resolveActiveChatServiceForDiscipline((int) $astrologer->admin_id, $canonicalDiscipline)
+          : $provisioner->resolveActiveChatService((int) $astrologer->admin_id);
+      }
+
+      // When filtering explicitly by discipline, exclude astrologers without an active chat service covering it
+      if ($strictDisciplineFilter && $matchedService === null) {
+        return null;
+      }
+
+      if ($matchedService !== null) {
+        $breakdown = $pricingService->calculateServicePrice((float) $matchedService->price, (bool) $matchedService->is_free_chat);
+        $astrologer->setAttribute('service_id', (int) $matchedService->id);
+        $astrologer->setAttribute('price', (float) $matchedService->price);
+        $astrologer->setAttribute('customer_price', (float) $breakdown['customer_price']);
+        $astrologer->setAttribute('is_free_chat', (bool) $matchedService->is_free_chat);
+        $astrologer->setAttribute('free_messages_limit', (int) ($matchedService->free_messages_limit ?? 5));
+        $astrologer->setAttribute('has_active_chat', true);
+      } else {
+        $astrologer->setAttribute('service_id', null);
+        $astrologer->setAttribute('free_messages_limit', 5);
+        $astrologer->setAttribute('has_active_chat', false);
+      }
+
+      if ($canonicalDiscipline !== null) {
+        $astrologer->setAttribute('matched_discipline', $canonicalDiscipline);
+      }
+
+      return $astrologer;
+    })->filter()->values();
+
+    if ($filtered->isEmpty()) {
       return response()->json(['message' => 'No Astrologer found'], 404);
     }
 
     // Append reviews and average rating
-    $data = $astrologers->map(function ($astrologer) {
+    $data = $filtered->map(function ($astrologer) {
       $reviews = $astrologer->reviews()->with('user')->get();
       $averageRating = round($reviews->avg('rating'), 1);
 

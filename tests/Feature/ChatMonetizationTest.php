@@ -741,7 +741,7 @@ class ChatMonetizationTest extends TestCase
         // Default free_messages_limit = 5 when omitted
         $createDefaultRes = $this->postJson('/api/astrologer/services', [
             'name' => 'Default Free Limit Chat',
-            'category' => 'astrologer',
+            'category' => 'vastu_consultant',
             'offering_type' => 'chat',
             'pricing_model' => 'per_message',
             'price' => 10,
@@ -754,7 +754,7 @@ class ChatMonetizationTest extends TestCase
         // Custom free_messages_limit = 2
         $createCustomRes = $this->postJson('/api/astrologer/services', [
             'name' => 'Custom Free Limit Chat',
-            'category' => 'astrologer',
+            'category' => 'numerologist',
             'offering_type' => 'chat',
             'pricing_model' => 'per_message',
             'price' => 20,
@@ -849,5 +849,140 @@ class ChatMonetizationTest extends TestCase
                 'required_amount' => 12.0,
                 'wallet_balance' => 3.0,
             ]);
+    }
+
+    public function test_duplicate_chat_discipline_is_rejected_on_create_and_update_but_same_service_edit_allowed(): void
+    {
+        Sanctum::actingAs($this->adminA, ['*']);
+
+        // Default provisioned service already covers 'astrologer'. Creating another chat service with 'astrologer' must fail 422.
+        $dupCreateRes = $this->postJson('/api/astrologer/services', [
+            'name' => 'Duplicate Astrologer Chat',
+            'category' => 'astrologer',
+            'offering_type' => 'chat',
+            'pricing_model' => 'per_message',
+            'price' => 15,
+            'delivery_methods' => ['chat'],
+            'is_active' => true,
+        ]);
+        $dupCreateRes->assertStatus(422)
+            ->assertJson(['success' => false]);
+
+        // Creating a chat service for 'vastu_consultant' succeeds.
+        $vastuRes = $this->postJson('/api/astrologer/services', [
+            'name' => 'Vastu Chat Consultation',
+            'category' => 'vastu_consultant',
+            'offering_type' => 'chat',
+            'pricing_model' => 'per_message',
+            'price' => 25,
+            'delivery_methods' => ['chat'],
+            'is_active' => true,
+        ]);
+        $vastuRes->assertStatus(201);
+        $vastuId = $vastuRes->json('data.id');
+
+        // Updating Vastu service with its own discipline ('vastu_consultant') succeeds.
+        $selfUpdateRes = $this->putJson("/api/astrologer/services/{$vastuId}", [
+            'category' => 'vastu_consultant',
+            'price' => 30,
+        ]);
+        $selfUpdateRes->assertStatus(200)
+            ->assertJsonPath('data.price', 30);
+
+        // Updating Vastu service to also claim 'astrologer' (owned by the first service) must fail 422.
+        $conflictUpdateRes = $this->putJson("/api/astrologer/services/{$vastuId}", [
+            'category' => 'vastu_consultant',
+            'specialization' => 'Disciplines: Vastu Consultant, Astrologer (Jyotishi)',
+        ]);
+        $conflictUpdateRes->assertStatus(422)
+            ->assertJson(['success' => false]);
+    }
+
+    public function test_astrologer_listing_filters_by_active_discipline_and_charges_service_specific_rate(): void
+    {
+        // Admin A: active Vastu chat service at ₹25/msg with 1 free message
+        $vastuService = ProfessionalService::create([
+            'admin_id' => $this->adminA->id,
+            'name' => 'Vastu Chat',
+            'category' => 'vastu_consultant',
+            'offering_type' => 'chat',
+            'pricing_model' => 'per_message',
+            'price' => 25.00,
+            'currency' => 'INR',
+            'duration_minutes' => 30,
+            'delivery_methods' => ['chat'],
+            'is_active' => true,
+            'is_free_chat' => false,
+            'free_messages_limit' => 1,
+            'max_message_characters' => 1000,
+        ]);
+
+        // Admin B: inactive Vastu chat service (must be excluded from Vastu listing)
+        ProfessionalService::create([
+            'admin_id' => $this->adminB->id,
+            'name' => 'Inactive Vastu Chat',
+            'category' => 'vastu_consultant',
+            'offering_type' => 'chat',
+            'pricing_model' => 'per_message',
+            'price' => 50.00,
+            'currency' => 'INR',
+            'duration_minutes' => 30,
+            'delivery_methods' => ['chat'],
+            'is_active' => false,
+            'is_free_chat' => false,
+            'free_messages_limit' => 5,
+            'max_message_characters' => 1000,
+        ]);
+
+        // Consumer fetches astrologers filtered by Vastu Shastra
+        $listRes = $this->getJson('/api/en/astrologers?expertise=Vastu+Shastra&discipline=vastu_consultant');
+        $listRes->assertStatus(200);
+        $items = $listRes->json();
+        $this->assertCount(1, $items);
+        $this->assertSame($this->astrologerA->id, $items[0]['astrologer']['id']);
+        $this->assertSame($vastuService->id, $items[0]['astrologer']['service_id']);
+        $this->assertEquals(25.0, (float) $items[0]['astrologer']['price']);
+        $this->assertEquals(30.0, (float) $items[0]['astrologer']['customer_price']); // 25 + 20% = 30
+        $this->assertSame(1, $items[0]['astrologer']['free_messages_limit']);
+
+        // Consumer starts a session for that specific Vastu service_id and sends 2 messages
+        $this->user->update(['wallet_balance' => 100.00]);
+        Sanctum::actingAs($this->user);
+
+        $startRes = $this->postJson('/api/en/chat/start-session', [
+            'admin_id' => $this->adminA->id,
+            'astrologer_id' => $this->astrologerA->id,
+            'service_id' => $vastuService->id,
+            'discipline' => 'vastu_consultant',
+        ]);
+        $startRes->assertStatus(200)
+            ->assertJson(['service_id' => $vastuService->id]);
+        $sessionId = $startRes->json('chat_session_id');
+
+        // 1st message: free (limit = 1)
+        $msg1 = $this->postJson('/api/en/chat/message/send', [
+            'chat_session_id' => $sessionId,
+            'message' => 'Vastu question 1',
+            'client_nonce' => 'vastu-nonce-1',
+        ]);
+        $msg1->assertStatus(201)
+            ->assertJsonPath('billing.billing_type', 'introductory_free');
+
+        // 2nd message: charged ₹25 + 20% = ₹30
+        $msg2 = $this->postJson('/api/en/chat/message/send', [
+            'chat_session_id' => $sessionId,
+            'message' => 'Vastu question 2',
+            'client_nonce' => 'vastu-nonce-2',
+        ]);
+        $msg2->assertStatus(201)
+            ->assertJson([
+                'billing' => [
+                    'billing_type' => 'paid',
+                    'base_price' => 25.0,
+                    'platform_markup' => 5.0,
+                    'customer_price' => 30.0,
+                ],
+            ]);
+        $this->assertEquals(70.00, (float) $this->user->fresh()->wallet_balance);
     }
 }

@@ -52,9 +52,22 @@ class ChatController extends Controller
       $user = Auth::user();
       $astrologerId = (int) $request->input('astrologer_id');
       $adminId = (int) $request->input('admin_id');
+      $requestedServiceId = $request->filled('service_id') ? (int) $request->input('service_id') : null;
+      $requestedDiscipline = $request->input('discipline');
 
-      // Auto-provision default chat service if missing for registered admin
-      app(\App\Services\Chat\ChatServiceProvisioner::class)->provisionForAdmin($adminId);
+      $provisioner = app(\App\Services\Chat\ChatServiceProvisioner::class);
+      $resolvedService = null;
+      if ($requestedServiceId !== null) {
+        $resolvedService = $provisioner->resolveActiveChatService($adminId, $requestedServiceId);
+      } elseif (!empty($requestedDiscipline)) {
+        $resolvedService = $provisioner->resolveActiveChatServiceForDiscipline($adminId, (string) $requestedDiscipline);
+      } else {
+        $resolvedService = $provisioner->resolveActiveChatService($adminId);
+        if (!$resolvedService && !$provisioner->hasAnyChatService($adminId)) {
+          $resolvedService = $provisioner->provisionForAdmin($adminId);
+        }
+      }
+      $resolvedServiceId = $resolvedService?->id ?? $requestedServiceId;
 
       // Debug: Log the search parameters
       Log::info('Searching for existing session', [
@@ -107,6 +120,10 @@ class ChatController extends Controller
           $chatSession->admin_id = $adminId;
           $shouldSave = true;
         }
+        if ($resolvedServiceId !== null && $chatSession->service_id != $resolvedServiceId) {
+          $chatSession->service_id = $resolvedServiceId;
+          $shouldSave = true;
+        }
         if ($shouldSave) {
           $chatSession->save();
         }
@@ -117,6 +134,7 @@ class ChatController extends Controller
           'user_id' => $user->id,
           'admin_id' => $adminId,
           'astrologer_id' => $astrologerId,
+          'service_id' => $resolvedServiceId,
           'started_at' => now(),
         ]);
         $isNew = true;
@@ -136,6 +154,7 @@ class ChatController extends Controller
         'chat_session_id' => $chatSession->id,
         'admin_id' => (int) $chatSession->admin_id,
         'astrologer_id' => (int) $chatSession->astrologer_id,
+        'service_id' => $chatSession->service_id ? (int) $chatSession->service_id : null,
         'message' => $isNew ? 'New chat session started' : 'Existing chat session resumed',
       ]);
     } catch (\Throwable $e) {

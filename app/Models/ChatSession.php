@@ -14,10 +14,15 @@ class ChatSession extends Model
         'user_id',
         'admin_id',
         'astrologer_id',
+        'service_id',
         'started_at',
         'ended_at',
         'total_minutes',
         'total_fee'
+    ];
+
+    protected $casts = [
+        'service_id' => 'integer',
     ];
 
     public function chats(): HasMany

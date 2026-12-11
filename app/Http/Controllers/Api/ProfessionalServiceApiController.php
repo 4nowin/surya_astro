@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\ProfessionalService;
+use App\Services\Chat\ChatServiceProvisioner;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
@@ -166,6 +167,25 @@ class ProfessionalServiceApiController extends Controller
         $hasVideoProof = (bool) ($validated['has_video_proof'] ?? $validated['video_proof_available'] ?? false);
         $hasPrasadDelivery = (bool) ($validated['has_prasad_delivery'] ?? $validated['prasad_courier_available'] ?? false);
 
+        if ($offeringType === 'chat' || $validated['pricing_model'] === 'per_message' || in_array('chat', $validated['delivery_methods'] ?? [], true)) {
+            $requestedDisciplines = ChatServiceProvisioner::extractDisciplinesFromAttributes(
+                $validated['category'],
+                $validated['specialization'] ?? null
+            );
+            $claimed = app(ChatServiceProvisioner::class)->getClaimedChatDisciplines((int) $admin->id);
+            $conflicts = array_values(array_intersect($requestedDisciplines, array_keys($claimed)));
+            if (!empty($conflicts)) {
+                $conflictList = implode(', ', $conflicts);
+                return response()->json([
+                    'success' => false,
+                    'message' => "The following discipline(s) are already assigned to another chat service: {$conflictList}. Please edit that service instead.",
+                    'errors' => [
+                        'category' => ["Duplicate chat discipline(s): {$conflictList}"],
+                    ],
+                ], 422);
+            }
+        }
+
         $service = ProfessionalService::create([
             'admin_id' => $admin->id,
             'name' => $validated['name'],
@@ -297,6 +317,30 @@ class ProfessionalServiceApiController extends Controller
         $hasPrasadDelivery = array_key_exists('has_prasad_delivery', $validated)
             ? (bool)$validated['has_prasad_delivery']
             : (array_key_exists('prasad_courier_available', $validated) ? (bool)$validated['prasad_courier_available'] : (bool)$service->has_prasad_delivery);
+
+        $nextCategory = $validated['category'] ?? $service->category;
+        $nextSpecialization = array_key_exists('specialization', $validated) ? $validated['specialization'] : $service->specialization;
+        $nextOfferingType = array_key_exists('offering_type', $validated) ? $validated['offering_type'] : $service->offering_type;
+        $nextDeliveryMethods = $validated['delivery_methods'] ?? $service->delivery_methods ?? [];
+
+        if ($nextOfferingType === 'chat' || $pricingModel === 'per_message' || in_array('chat', $nextDeliveryMethods, true)) {
+            $requestedDisciplines = ChatServiceProvisioner::extractDisciplinesFromAttributes(
+                $nextCategory,
+                $nextSpecialization
+            );
+            $claimed = app(ChatServiceProvisioner::class)->getClaimedChatDisciplines((int) $admin->id, (int) $service->id);
+            $conflicts = array_values(array_intersect($requestedDisciplines, array_keys($claimed)));
+            if (!empty($conflicts)) {
+                $conflictList = implode(', ', $conflicts);
+                return response()->json([
+                    'success' => false,
+                    'message' => "The following discipline(s) are already assigned to another chat service: {$conflictList}. Please edit that service instead.",
+                    'errors' => [
+                        'category' => ["Duplicate chat discipline(s): {$conflictList}"],
+                    ],
+                ], 422);
+            }
+        }
 
         $service->update([
             'name' => $validated['name'] ?? $service->name,
