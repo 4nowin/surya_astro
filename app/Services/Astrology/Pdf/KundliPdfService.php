@@ -456,27 +456,14 @@ class KundliPdfService
             ? $this->renderNorthIndianChartSvg($chandraHouses, $locale, 'Chandra Kundli (Moon Chart)')
             : null;
 
-        // 1. For Hindi locale: Headless Chromium with native HarfBuzz complex-script shaping is MANDATORY.
-        // Controlled failure: If Chromium is not available, fail cleanly rather than silently producing an unshaped Dompdf document.
-        if ($locale === 'hi') {
-            $chromiumPdf = $this->tryRenderChromium($normalizedData, $locale, $lagnaSvg, $chandraSvg);
-            if ($chromiumPdf !== null && strlen($chromiumPdf) > 1000) {
-                return $chromiumPdf;
-            }
-
-            Log::error("Basic Kundli Hindi PDF generation failed: Headless Chromium with native HarfBuzz complex-script shaping is required for Hindi Devanagari typography, but was not found or failed to execute.");
-            throw new \RuntimeException(
-                'Hindi Kundli PDF generation requires headless Chromium for natural Devanagari script shaping. Chromium binary was not found or failed to render.'
-            );
-        }
-
-        // 2. For English locale: Try Chromium first for optimal vector rendering, with safe fallback to Dompdf
+        // 1. Try Chromium renderer for native HarfBuzz complex-script shaping
         $chromiumPdf = $this->tryRenderChromium($normalizedData, $locale, $lagnaSvg, $chandraSvg);
         if ($chromiumPdf !== null && strlen($chromiumPdf) > 1000) {
             return $chromiumPdf;
         }
 
-        Log::info("Basic Kundli PDF using Dompdf fallback engine for English locale");
+        // 2. Deterministic zero-dependency fallback: Dompdf with embedded Noto fonts
+        Log::info("Basic Kundli PDF using Dompdf fallback engine for locale: {$locale}");
         return $this->renderDompdf($normalizedData, $locale, $lagnaSvg, $chandraSvg);
     }
 
@@ -586,19 +573,7 @@ class KundliPdfService
             'fontBold' => $fontBoldChromium,
         ])->render();
 
-        if ($locale === 'hi') {
-            $chromiumPdf = $this->premiumPdfService->renderHtmlViaChromium($htmlChromium, 'panchang_');
-            if ($chromiumPdf !== null && strlen($chromiumPdf) > 1000) {
-                return $chromiumPdf;
-            }
-
-            Log::error("Panchang Hindi PDF generation failed: Headless Chromium required but unavailable.");
-            throw new \RuntimeException(
-                'Hindi Panchang PDF generation requires headless Chromium for natural Devanagari script shaping. Chromium binary was not found or failed to render.'
-            );
-        }
-
-        // English locale: try Chromium first, fall back to Dompdf
+        // Try Chromium first, fall back to Dompdf with embedded Noto fonts
         $chromiumPdf = $this->premiumPdfService->renderHtmlViaChromium($htmlChromium, 'panchang_');
         if ($chromiumPdf !== null && strlen($chromiumPdf) > 1000) {
             return $chromiumPdf;
@@ -617,7 +592,7 @@ class KundliPdfService
         $options->set('fontDir', $fontDir);
         $options->set('fontCache', $fontDir);
         $options->set('chroot', [base_path()]);
-        $options->set('defaultFont', 'DejaVu Sans');
+        $options->set('defaultFont', $locale === 'hi' ? 'NotoDevanagari' : 'DejaVu Sans');
 
         $dompdf = new Dompdf($options);
         $htmlDompdf = View::make('pdf.panchang_report', [
@@ -672,19 +647,7 @@ class KundliPdfService
             'fontBold' => $fontBoldChromium,
         ])->render();
 
-        if ($locale === 'hi') {
-            $chromiumPdf = $this->premiumPdfService->renderHtmlViaChromium($htmlChromium, 'insights_');
-            if ($chromiumPdf !== null && strlen($chromiumPdf) > 1000) {
-                return $chromiumPdf;
-            }
-
-            Log::error("Daily Insights Hindi PDF generation failed: Headless Chromium required but unavailable.");
-            throw new \RuntimeException(
-                'Hindi Daily Insights PDF generation requires headless Chromium for natural Devanagari script shaping. Chromium binary was not found or failed to render.'
-            );
-        }
-
-        // English locale: try Chromium first, fall back to Dompdf
+        // Try Chromium first, fall back to Dompdf with embedded Noto fonts
         $chromiumPdf = $this->premiumPdfService->renderHtmlViaChromium($htmlChromium, 'insights_');
         if ($chromiumPdf !== null && strlen($chromiumPdf) > 1000) {
             return $chromiumPdf;
@@ -703,7 +666,7 @@ class KundliPdfService
         $options->set('fontDir', $fontDir);
         $options->set('fontCache', $fontDir);
         $options->set('chroot', [base_path()]);
-        $options->set('defaultFont', 'DejaVu Sans');
+        $options->set('defaultFont', $locale === 'hi' ? 'NotoDevanagari' : 'DejaVu Sans');
 
         $dompdf = new Dompdf($options);
         $htmlDompdf = View::make('pdf.daily_insights_report', [

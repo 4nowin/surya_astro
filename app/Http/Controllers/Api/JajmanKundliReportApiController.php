@@ -502,29 +502,34 @@ class JajmanKundliReportApiController extends Controller
         $chartData = $kundliHandler->getCachedResult($canonicalKey, $normalized);
 
         if ($chartData === null) {
-            $lookup = app(CalculationJobManager::class)->findOrCreateJob(
-                type: KundliCalculationHandler::TYPE,
-                payload: $normalized,
-                userId: null,
-                forceRefresh: false
-            );
-
-            if ($lookup['ready'] && !empty($lookup['result'])) {
-                $chartData = $lookup['result'];
-            } elseif (app()->environment('testing') || PHP_SAPI === 'cli') {
+            if (config('astrology.driver') === 'remote') {
                 $chartData = $kundliHandler->calculate($normalized);
+                $kundliHandler->storeResult($canonicalKey, $chartData, $normalized);
             } else {
-                app(CalculationWorkerLauncher::class)->launchWorkerForJob($lookup['job']);
-                return response()->json([
-                    'success' => true,
-                    'status' => 'pending',
-                    'message' => 'Kundli calculation in progress. Please retry once calculation completes.',
-                    'data' => [
+                $lookup = app(CalculationJobManager::class)->findOrCreateJob(
+                    type: KundliCalculationHandler::TYPE,
+                    payload: $normalized,
+                    userId: null,
+                    forceRefresh: false
+                );
+
+                if ($lookup['ready'] && !empty($lookup['result'])) {
+                    $chartData = $lookup['result'];
+                } elseif (app()->environment('testing') || PHP_SAPI === 'cli') {
+                    $chartData = $kundliHandler->calculate($normalized);
+                } else {
+                    app(CalculationWorkerLauncher::class)->launchWorkerForJob($lookup['job']);
+                    return response()->json([
+                        'success' => true,
                         'status' => 'pending',
-                        'job_id' => $lookup['job']?->job_id,
-                        'status_url' => url("/api/v1/calculations/{$lookup['job']?->job_id}"),
-                    ],
-                ], 202);
+                        'message' => 'Kundli calculation in progress. Please retry once calculation completes.',
+                        'data' => [
+                            'status' => 'pending',
+                            'job_id' => $lookup['job']?->job_id,
+                            'status_url' => url("/api/v1/calculations/{$lookup['job']?->job_id}"),
+                        ],
+                    ], 202);
+                }
             }
         }
 
@@ -810,28 +815,32 @@ class JajmanKundliReportApiController extends Controller
         $chartData = $kundliHandler->getCachedResult($canonicalKey, $normalized);
 
         if ($chartData === null) {
-            $lookup = app(CalculationJobManager::class)->findOrCreateJob(
-                type: KundliCalculationHandler::TYPE,
-                payload: $normalized,
-                userId: null,
-                forceRefresh: false
-            );
-
-            if ($lookup['ready'] && !empty($lookup['result'])) {
-                $chartData = $lookup['result'];
-            } elseif (app()->environment('testing') || PHP_SAPI === 'cli') {
+            if (config('astrology.driver') === 'remote') {
                 $chartData = $kundliHandler->calculate($normalized);
+                $kundliHandler->storeResult($canonicalKey, $chartData, $normalized);
             } else {
-                app(CalculationWorkerLauncher::class)->launchWorkerForJob($lookup['job']);
-                return response()->json([
-                    'success' => true,
-                    'status' => 'pending',
-                    'message' => 'Kundli calculation in progress. Please retry once calculation completes.',
-                    'data' => [
+                $lookup = app(CalculationJobManager::class)->findOrCreateJob(
+                    type: KundliCalculationHandler::TYPE,
+                    payload: $normalized,
+                    userId: null,
+                    forceRefresh: false
+                );
+
+                if ($lookup['ready'] && !empty($lookup['result'])) {
+                    $chartData = $lookup['result'];
+                } elseif (app()->environment('testing') || PHP_SAPI === 'cli') {
+                    $chartData = $kundliHandler->calculate($normalized);
+                } else {
+                    app(CalculationWorkerLauncher::class)->launchWorkerForJob($lookup['job']);
+                    return response()->json([
+                        'success' => true,
                         'status' => 'pending',
-                        'job_id' => $lookup['job']?->job_id,
-                        'status_url' => url("/api/v1/calculations/{$lookup['job']?->job_id}"),
-                        'jajman' => [
+                        'message' => 'Kundli calculation in progress. Please retry once calculation completes.',
+                        'data' => [
+                            'status' => 'pending',
+                            'job_id' => $lookup['job']?->job_id,
+                            'status_url' => url("/api/v1/calculations/{$lookup['job']?->job_id}"),
+                            'jajman' => [
                             'id' => $jajman->id,
                             'name' => $jajman->name,
                             'phone' => $jajman->phone,
@@ -841,6 +850,7 @@ class JajmanKundliReportApiController extends Controller
                         ],
                     ],
                 ], 202);
+                }
             }
         }
 
@@ -1224,10 +1234,10 @@ class JajmanKundliReportApiController extends Controller
         try {
             if (config('astrology.driver') === 'remote') {
                 $calcResult = app(\App\Services\Astrology\Calculation\Handlers\PersonalizedInsightsCalculationHandler::class)->calculate([
-                    'birth_date' => $dob,
+                    'date_of_birth' => $dob,
                     'birth_time' => $birthTime,
-                    'precision' => $precision,
-                    'approximate_window' => null,
+                    'birth_time_precision' => $precision,
+                    'approximate_time_window' => null,
                     'latitude' => $lat,
                     'longitude' => $lng,
                     'timezone' => $tz,
@@ -1544,6 +1554,45 @@ class JajmanKundliReportApiController extends Controller
             'Content-Type' => 'application/pdf',
             'Content-Disposition' => "attachment; filename=\"{$downloadName}\"",
             'Content-Length' => $report->file_size_bytes ?? $disk->size($report->file_path),
+        ]);
+    }
+
+    /**
+     * DELETE /api/astrologer/reports/{id}
+     * Delete a generated PDF report owned by the authenticated practitioner.
+     */
+    public function destroy(Request $request, int|string $id): JsonResponse
+    {
+        $admin = $request->user();
+        if (!$admin) {
+            return response()->json(['success' => false, 'message' => 'Unauthenticated.'], 401);
+        }
+
+        $report = JajmanKundliReport::where('admin_id', $admin->id)->find($id);
+        if (!$report) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Report not found or unauthorized.',
+            ], 404);
+        }
+
+        try {
+            $disk = Storage::disk($report->file_disk ?: 'local');
+            if (!empty($report->file_path) && $disk->exists($report->file_path)) {
+                $disk->delete($report->file_path);
+            }
+        } catch (Throwable $e) {
+            Log::warning("Failed to delete report PDF file from storage: {$e->getMessage()}", [
+                'report_id' => $report->id,
+                'file_path' => $report->file_path,
+            ]);
+        }
+
+        $report->delete();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Report deleted successfully.',
         ]);
     }
 }
