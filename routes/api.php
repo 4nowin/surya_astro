@@ -231,6 +231,7 @@ Route::prefix('astrologer')->group(function () {
         Route::get('/payments/{id}', [ProfessionalPaymentApiController::class, 'show']);
         Route::post('/payments/{id}/refund', [ProfessionalPaymentApiController::class, 'refund']);
         Route::get('/jajmans/{id}/financial-summary', [ProfessionalPaymentApiController::class, 'jajmanFinancialSummary']);
+        Route::get('/payments/jajmans/{id}', [ProfessionalPaymentApiController::class, 'jajmanFinancialSummary']);
         Route::get('/appointments/{id}/financial-summary', [ProfessionalPaymentApiController::class, 'appointmentFinancialSummary']);
         Route::get('/consultations/{id}/financial-summary', [ProfessionalPaymentApiController::class, 'consultationFinancialSummary']);
 

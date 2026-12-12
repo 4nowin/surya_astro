@@ -292,7 +292,35 @@ class AstrologyApiController extends Controller
             }
         }
 
-        // 2. Queue calculation job and launch targeted CLI worker (where FFI is isolated)
+        // 2. When remote calculation driver (astrocalc.cubebitz.com) is configured,
+        // execute directly via RemoteHttpCalculationDriver without spawning a local PHP worker.
+        if (config('astrology.driver') === 'remote') {
+            try {
+                $computed = $this->kundliHandler->calculate($normalized);
+                $this->kundliHandler->storeResult($canonicalKey, $computed, $normalized);
+
+                return response()->json([
+                    'success' => true,
+                    'message' => 'Kundli calculated successfully.',
+                    'data' => $computed,
+                ], 200, [
+                    'X-Astrology-Cached' => 'MISS-REMOTE',
+                    'X-Astrology-Cache-Key' => "astrology:kundli:{$canonicalKey}",
+                ]);
+            } catch (Throwable $e) {
+                Log::error("Remote Kundli calculation failed: {$e->getMessage()}", [
+                    'payload' => $normalized,
+                ]);
+
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Unable to calculate Kundli via remote engine. Please try again.',
+                    'error' => $e->getMessage(),
+                ], 502);
+            }
+        }
+
+        // 3. Queue calculation job and launch targeted CLI worker (local FFI mode)
         try {
             $lookup = $this->jobManager->findOrCreateJob(
                 type: KundliCalculationHandler::TYPE,
