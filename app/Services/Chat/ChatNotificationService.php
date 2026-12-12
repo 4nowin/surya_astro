@@ -65,6 +65,7 @@ class ChatNotificationService
 
         $data = [
             'type' => 'chat_message',
+            'screen' => 'chat_message',
             'session_id' => (string) $chat->chat_session_id,
             'user_id' => (string) $chat->user_id,
             'admin_id' => (string) $chat->admin_id,
@@ -120,6 +121,7 @@ class ChatNotificationService
 
         $data = [
             'type' => 'chat_message',
+            'screen' => 'chat_message',
             'session_id' => (string) $chat->chat_session_id,
             'user_id' => (string) $chat->user_id,
             'admin_id' => (string) $chat->admin_id,

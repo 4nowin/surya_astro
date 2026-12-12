@@ -9,6 +9,7 @@ use App\Models\Jajman;
 use App\Models\ProfessionalService;
 use App\Services\Appointment\AppointmentConflictService;
 use App\Services\FirebaseNotificationService;
+use App\Services\PushNotificationService;
 use Carbon\Carbon;
 use DateTimeZone;
 use Illuminate\Http\Request;
@@ -473,12 +474,19 @@ class AppointmentApiController extends Controller
                 'status' => 'confirmed',
             ]);
 
-            $this->sendFCMNotification(
-                $admin,
-                "Appointment Rescheduled: {$appointment->title}",
-                "Moved to " . $startUtc->copy()->setTimezone($tzName)->format('d M, h:i A'),
-                ['appointment_id' => (string) $appointment->id, 'type' => 'appointment_rescheduled']
-            );
+            if ($appointment->user_id) {
+                app(PushNotificationService::class)->notifyUser(
+                    (int) $appointment->user_id,
+                    "Appointment Rescheduled: {$appointment->title}",
+                    "Moved to " . $startUtc->copy()->setTimezone($tzName)->format('d M, h:i A'),
+                    [
+                        'type' => 'appointment_updated',
+                        'screen' => 'appointments',
+                        'appointment_id' => (string) $appointment->id,
+                        'status' => 'rescheduled',
+                    ]
+                );
+            }
 
             return response()->json([
                 'success' => true,
@@ -632,14 +640,21 @@ class AppointmentApiController extends Controller
                     'cancelled_by' => 'astrologer',
                     'cancelled_at' => \Carbon\Carbon::now(),
                 ]);
-            }
 
-            $this->sendFCMNotification(
-                $admin,
-                "Appointment Cancelled: {$appointment->title}",
-                $reason,
-                ['appointment_id' => (string) $appointment->id, 'type' => 'appointment_cancelled']
-            );
+                if ($appointment->user_id) {
+                    app(PushNotificationService::class)->notifyUser(
+                        (int) $appointment->user_id,
+                        "Appointment Cancelled: {$appointment->title}",
+                        $reason,
+                        [
+                            'type' => 'appointment_updated',
+                            'screen' => 'appointments',
+                            'appointment_id' => (string) $appointment->id,
+                            'status' => 'cancelled',
+                        ]
+                    );
+                }
+            }
 
             return response()->json([
                 'success' => true,
@@ -722,6 +737,18 @@ class AppointmentApiController extends Controller
 
                 if ($appointment->user_id && $appointment->escrow_transaction_id) {
                     $this->serviceOrderService->completeAppointment($appointment->id, $admin->id);
+                } elseif ($appointment->user_id) {
+                    app(PushNotificationService::class)->notifyUser(
+                        (int) $appointment->user_id,
+                        'Appointment Completed',
+                        "Your appointment \"{$appointment->title}\" has been marked completed.",
+                        [
+                            'type' => 'appointment_updated',
+                            'screen' => 'appointments',
+                            'appointment_id' => (string) $appointment->id,
+                            'status' => 'completed',
+                        ]
+                    );
                 }
 
                 return response()->json([

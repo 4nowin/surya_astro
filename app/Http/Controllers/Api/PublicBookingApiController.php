@@ -468,32 +468,21 @@ class PublicBookingApiController extends Controller
             return;
         }
 
-        try {
-            $firebaseServiceAccountPath = storage_path('app/firebase/firebase_credentials.json');
-            if (!file_exists($firebaseServiceAccountPath)) {
-                return;
-            }
+        $dateFormatted = $booking->requested_start_at ? $booking->requested_start_at->setTimezone($booking->timezone)->format('d M, h:i A') : '';
+        $title = 'New Appointment Request';
+        $body = "{$booking->client_name} requested {$booking->service_name_snapshot} for {$dateFormatted}.";
 
-            $factory = (new Factory)->withServiceAccount($firebaseServiceAccountPath);
-            $messaging = $factory->createMessaging();
-
-            $dateFormatted = $booking->requested_start_at ? $booking->requested_start_at->setTimezone($booking->timezone)->format('d M, h:i A') : '';
-            $title = 'New Appointment Request';
-            $body = "{$booking->client_name} requested {$booking->service_name_snapshot} for {$dateFormatted}.";
-
-            $message = CloudMessage::withTarget('token', $admin->fcm_token)
-                ->withNotification(Notification::create($title, $body))
-                ->withData([
-                    'type' => 'booking_request',
-                    'booking_id' => (string) $booking->id,
-                    'booking_reference' => $booking->booking_reference,
-                    'client_name' => $booking->client_name,
-                ]);
-
-            $messaging->send($message);
-        } catch (\Throwable $e) {
-            // Fail safely: notification error must not disrupt database booking record
-            \Log::warning("FCM notification failed for booking request: " . $e->getMessage());
-        }
+        app(\App\Services\PushNotificationService::class)->notifyAdmin(
+            $admin,
+            $title,
+            $body,
+            [
+                'type' => 'appointment_created',
+                'screen' => 'booking_requests',
+                'booking_id' => (string) $booking->id,
+                'booking_reference' => (string) $booking->booking_reference,
+                'client_name' => (string) $booking->client_name,
+            ]
+        );
     }
 }

@@ -145,6 +145,23 @@ class ChatController extends Controller
           'admin_id' => $adminId,
           'astrologer_id' => $astrologerId,
         ]);
+
+        // Non-blocking FCM notification to astrologer for new chat session
+        $userName = (string) ($user->name ?? 'User');
+        app(\App\Services\PushNotificationService::class)->notifyAdmin(
+          $adminId,
+          'New Chat Session Started',
+          "{$userName} started a chat session with you.",
+          [
+            'type' => 'chat_message',
+            'screen' => 'chat_message',
+            'session_id' => (string) $chatSession->id,
+            'user_id' => (string) $user->id,
+            'admin_id' => (string) $adminId,
+            'astrologer_id' => (string) $astrologerId,
+            'sender_name' => $userName,
+          ]
+        );
       }
 
       // Firestore document creation is deprecated - sessions and messages are managed via MySQL and Ably.

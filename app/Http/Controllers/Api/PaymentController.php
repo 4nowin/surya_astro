@@ -289,6 +289,18 @@ class PaymentController extends Controller
             $user = $payment->user;
             $user->wallet_balance += $payment->amount;
             $user->save();
+
+            app(\App\Services\PushNotificationService::class)->notifyUser(
+                $user,
+                'Wallet Recharged',
+                "₹{$payment->amount} has been added to your Astro Setu wallet.",
+                [
+                    'type' => 'wallet_recharged',
+                    'screen' => 'wallet',
+                    'amount' => (string) $payment->amount,
+                    'payment_id' => (string) $payment->id,
+                ]
+            );
         }
 
         if ($payment->payment_type === 'Premium') {
@@ -309,41 +321,27 @@ class PaymentController extends Controller
             if ($order) {
                 $pooja = $order->pooja;
 
-                if ($pooja && $pooja->admin && $pooja->admin->fcm_token) {
-                    $title = "Pooja Booked";
-                    $body = $pooja->title;
+                if ($pooja && $pooja->admin) {
+                    $title = "New Pooja Booking";
+                    $body = ($payment->user?->name ?? 'A user') . " booked {$pooja->title}.";
 
                     $data = [
-                        'type' => 'pooja_booking',
+                        'type' => 'pooja_booked',
+                        'screen' => 'pooja_bookings',
+                        'booking_id' => (string) $order->id,
                         'pooja_id' => (string) $pooja->id,
                         'order_id' => (string) $order->id,
                         'user_id' => (string) $payment->user_id,
-                        'user_name' => $payment->user->name,
+                        'user_name' => (string) ($payment->user?->name ?? 'User'),
                         'astrologer_id' => (string) $pooja->admin_id,
-                        'session_id' => $request->razorpay_order_id,
-                        'title' => "Pooja Booked",
-                        'body' => $pooja->title,
                     ];
 
-                    \Log::info('🔔 [LARAVEL] Sending pooja booking notification', [
-                        'admin_id' => $pooja->admin->id,
-                        'fcm_token' => $pooja->admin->fcm_token,
-                        'data' => $data,
-                    ]);
-
-                    $firebase = new FirebaseService();
-                    $firebase->sendToToken(
-                        $pooja->admin->fcm_token,
+                    app(\App\Services\PushNotificationService::class)->notifyAdmin(
+                        $pooja->admin,
                         $title,
                         $body,
                         $data
                     );
-                } else {
-                    \Log::warning('❌ [LARAVEL] Cannot send pooja booking notification — missing pooja/admin/token', [
-                        'pooja_found' => $pooja ? true : false,
-                        'admin_found' => $pooja && $pooja->admin ? true : false,
-                        'fcm_token_exists' => $pooja && $pooja->admin && $pooja->admin->fcm_token ? true : false,
-                    ]);
                 }
             }
         }

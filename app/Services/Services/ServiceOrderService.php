@@ -12,6 +12,7 @@ use App\Models\ProfessionalTransaction;
 use App\Models\User;
 use App\Models\UserWalletTransaction;
 use App\Services\Pricing\PricingService;
+use App\Services\PushNotificationService;
 use Carbon\Carbon;
 use Exception;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -89,7 +90,7 @@ class ServiceOrderService
             throw new InvalidArgumentException("The selected appointment slot is no longer available. Please select another slot.");
         }
 
-        return DB::transaction(function () use ($user, $service, $data, $pricing, $customerPrice, $basePrice, $markup, $startAt, $endAt) {
+        $result = DB::transaction(function () use ($user, $service, $data, $pricing, $customerPrice, $basePrice, $markup, $startAt, $endAt) {
             // Lock user row for concurrency-safe balance check & deduction
             $lockedUser = User::where('id', $user->id)->lockForUpdate()->firstOrFail();
 
@@ -202,6 +203,27 @@ class ServiceOrderService
                 'pricing' => $pricing,
             ];
         });
+
+        if (empty($result['idempotent']) && !empty($result['appointment'])) {
+            $appt = $result['appointment'];
+            $tz = $appt->timezone ?: 'Asia/Kolkata';
+            $dateFormatted = $appt->start_at ? $appt->start_at->copy()->setTimezone($tz)->format('d M, h:i A') : '';
+            $clientName = (string) ($user->name ?? 'Client');
+
+            app(PushNotificationService::class)->notifyAdmin(
+                (int) $appt->admin_id,
+                'New Appointment Booked',
+                "{$clientName} booked {$service->name} for {$dateFormatted}.",
+                [
+                    'type' => 'appointment_created',
+                    'screen' => 'appointment_detail',
+                    'appointment_id' => (string) $appt->id,
+                    'status' => (string) $appt->status,
+                ]
+            );
+        }
+
+        return $result;
     }
 
     /**
@@ -248,7 +270,7 @@ class ServiceOrderService
         $basePrice = $pricing['base_price'];
         $markup = $pricing['platform_markup'];
 
-        return DB::transaction(function () use ($user, $service, $data, $pricing, $customerPrice, $basePrice, $markup) {
+        $result = DB::transaction(function () use ($user, $service, $data, $pricing, $customerPrice, $basePrice, $markup) {
             $lockedUser = User::where('id', $user->id)->lockForUpdate()->firstOrFail();
 
             // Concurrency re-check for identical client_nonce under locked transaction
@@ -353,6 +375,24 @@ class ServiceOrderService
                 'pricing' => $pricing,
             ];
         });
+
+        if (empty($result['idempotent']) && !empty($result['order'])) {
+            $order = $result['order'];
+            $clientName = (string) ($user->name ?? 'Client');
+            app(PushNotificationService::class)->notifyAdmin(
+                (int) $order->admin_id,
+                'New Service Order Received',
+                "{$clientName} ordered {$service->name}.",
+                [
+                    'type' => 'service_order_created',
+                    'screen' => 'service_orders',
+                    'booking_id' => (string) $order->id,
+                    'status' => (string) $order->status,
+                ]
+            );
+        }
+
+        return $result;
     }
 
     /**
@@ -388,7 +428,7 @@ class ServiceOrderService
             throw new InvalidArgumentException("Appointment acceptance deadline has expired. The booking has been refunded.");
         }
 
-        return DB::transaction(function () use ($appointmentId, $adminId) {
+        $appointment = DB::transaction(function () use ($appointmentId, $adminId) {
             $appointment = Appointment::where('id', $appointmentId)
                 ->where('admin_id', $adminId)
                 ->lockForUpdate()
@@ -400,6 +440,22 @@ class ServiceOrderService
 
             return $appointment;
         });
+
+        if ($appointment->user_id) {
+            app(PushNotificationService::class)->notifyUser(
+                (int) $appointment->user_id,
+                'Appointment Confirmed',
+                "Your appointment \"{$appointment->title}\" has been confirmed.",
+                [
+                    'type' => 'appointment_updated',
+                    'screen' => 'appointments',
+                    'appointment_id' => (string) $appointment->id,
+                    'status' => 'confirmed',
+                ]
+            );
+        }
+
+        return $appointment;
     }
 
     /**
@@ -412,7 +468,7 @@ class ServiceOrderService
      */
     public function rejectAppointment(int $appointmentId, int $adminId, string $reason): Appointment
     {
-        return DB::transaction(function () use ($appointmentId, $adminId, $reason) {
+        $appointment = DB::transaction(function () use ($appointmentId, $adminId, $reason) {
             $appointment = Appointment::where('id', $appointmentId)->lockForUpdate()->first();
             if (!$appointment) {
                 throw new ModelNotFoundException("Appointment not found.");
@@ -432,6 +488,22 @@ class ServiceOrderService
 
             return $appointment->fresh();
         });
+
+        if ($appointment->user_id) {
+            app(PushNotificationService::class)->notifyUser(
+                (int) $appointment->user_id,
+                'Appointment Declined',
+                "Your appointment \"{$appointment->title}\" was declined. Refund processed to your wallet.",
+                [
+                    'type' => 'appointment_updated',
+                    'screen' => 'appointments',
+                    'appointment_id' => (string) $appointment->id,
+                    'status' => (string) $appointment->status,
+                ]
+            );
+        }
+
+        return $appointment;
     }
 
     /**
@@ -445,7 +517,7 @@ class ServiceOrderService
      */
     public function cancelAppointment(int $appointmentId, User|int $actor, string $reason, string $actorType = 'user'): Appointment
     {
-        return DB::transaction(function () use ($appointmentId, $actor, $reason, $actorType) {
+        $appointment = DB::transaction(function () use ($appointmentId, $actor, $reason, $actorType) {
             $appointment = Appointment::where('id', $appointmentId)->lockForUpdate()->first();
             if (!$appointment) {
                 throw new ModelNotFoundException("Appointment not found.");
@@ -484,6 +556,34 @@ class ServiceOrderService
 
             return $appointment->fresh();
         });
+
+        if ($actorType === 'user') {
+            app(PushNotificationService::class)->notifyAdmin(
+                (int) $appointment->admin_id,
+                'Appointment Cancelled',
+                "Client cancelled appointment \"{$appointment->title}\".",
+                [
+                    'type' => 'appointment_updated',
+                    'screen' => 'appointment_detail',
+                    'appointment_id' => (string) $appointment->id,
+                    'status' => (string) $appointment->status,
+                ]
+            );
+        } elseif ($appointment->user_id) {
+            app(PushNotificationService::class)->notifyUser(
+                (int) $appointment->user_id,
+                'Appointment Cancelled',
+                "Your appointment \"{$appointment->title}\" was cancelled.",
+                [
+                    'type' => 'appointment_updated',
+                    'screen' => 'appointments',
+                    'appointment_id' => (string) $appointment->id,
+                    'status' => (string) $appointment->status,
+                ]
+            );
+        }
+
+        return $appointment;
     }
 
     /**
@@ -533,7 +633,9 @@ class ServiceOrderService
      */
     public function completeAppointment(int $appointmentId, int $adminId): Appointment
     {
-        return DB::transaction(function () use ($appointmentId, $adminId) {
+        $releasedAmount = 0.0;
+
+        $appointment = DB::transaction(function () use ($appointmentId, $adminId, &$releasedAmount) {
             $appointment = Appointment::where('id', $appointmentId)->lockForUpdate()->first();
             if (!$appointment) {
                 throw new ModelNotFoundException("Appointment not found.");
@@ -556,11 +658,43 @@ class ServiceOrderService
                     $escrowTx->payment_status = 'completed';
                     $escrowTx->notes = ($escrowTx->notes ?? '') . " [Escrow released on completion at " . Carbon::now()->toIso8601String() . "]";
                     $escrowTx->save();
+                    $releasedAmount = (float) ($escrowTx->net_amount ?? $escrowTx->amount ?? 0);
                 }
             }
 
             return $appointment;
         });
+
+        $push = app(PushNotificationService::class);
+        if ($appointment->user_id) {
+            $push->notifyUser(
+                (int) $appointment->user_id,
+                'Appointment Completed',
+                "Your appointment \"{$appointment->title}\" has been marked completed.",
+                [
+                    'type' => 'appointment_updated',
+                    'screen' => 'appointments',
+                    'appointment_id' => (string) $appointment->id,
+                    'status' => 'completed',
+                ]
+            );
+        }
+
+        if ($releasedAmount > 0) {
+            $push->notifyAdmin(
+                (int) $appointment->admin_id,
+                'Earning Credited',
+                "₹{$releasedAmount} has been credited for appointment \"{$appointment->title}\".",
+                [
+                    'type' => 'earning_credited',
+                    'screen' => 'earnings',
+                    'appointment_id' => (string) $appointment->id,
+                    'amount' => (string) $releasedAmount,
+                ]
+            );
+        }
+
+        return $appointment;
     }
 
     /**
@@ -575,7 +709,7 @@ class ServiceOrderService
      */
     public function submitDeliverable(int $orderId, int $adminId, string $text, array $attachments = []): ProfessionalServiceOrder
     {
-        return DB::transaction(function () use ($orderId, $adminId, $text, $attachments) {
+        $order = DB::transaction(function () use ($orderId, $adminId, $text, $attachments) {
             $order = ProfessionalServiceOrder::where('id', $orderId)->lockForUpdate()->first();
             if (!$order) {
                 throw new ModelNotFoundException("Service order not found.");
@@ -598,6 +732,22 @@ class ServiceOrderService
 
             return $order;
         });
+
+        if ($order->user_id) {
+            app(PushNotificationService::class)->notifyUser(
+                (int) $order->user_id,
+                'Deliverable Ready',
+                "Your order \"{$order->service_name_snapshot}\" has been delivered. Please review and confirm.",
+                [
+                    'type' => 'service_order_updated',
+                    'screen' => 'service_orders',
+                    'booking_id' => (string) $order->id,
+                    'status' => 'delivered',
+                ]
+            );
+        }
+
+        return $order;
     }
 
     /**
@@ -610,7 +760,9 @@ class ServiceOrderService
      */
     public function confirmDeliverableCompletion(int $orderId, int $userId): ProfessionalServiceOrder
     {
-        return DB::transaction(function () use ($orderId, $userId) {
+        $releasedAmount = 0.0;
+
+        $order = DB::transaction(function () use ($orderId, $userId, &$releasedAmount) {
             $order = ProfessionalServiceOrder::where('id', $orderId)->lockForUpdate()->first();
             if (!$order) {
                 throw new ModelNotFoundException("Service order not found.");
@@ -637,11 +789,28 @@ class ServiceOrderService
                     $escrowTx->payment_status = 'completed';
                     $escrowTx->notes = ($escrowTx->notes ?? '') . " [Escrow released on client confirmation at " . Carbon::now()->toIso8601String() . "]";
                     $escrowTx->save();
+                    $releasedAmount = (float) ($escrowTx->net_amount ?? $escrowTx->amount ?? 0);
                 }
             }
 
             return $order;
         });
+
+        if ($releasedAmount > 0) {
+            app(PushNotificationService::class)->notifyAdmin(
+                (int) $order->admin_id,
+                'Earning Credited',
+                "₹{$releasedAmount} has been credited for service order \"{$order->service_name_snapshot}\".",
+                [
+                    'type' => 'earning_credited',
+                    'screen' => 'earnings',
+                    'booking_id' => (string) $order->id,
+                    'amount' => (string) $releasedAmount,
+                ]
+            );
+        }
+
+        return $order;
     }
 
     /**
@@ -758,6 +927,22 @@ class ServiceOrderService
 
             return $order;
         });
+
+        if ($resolution === 'payout') {
+            app(PushNotificationService::class)->notifyAdmin(
+                (int) $order->admin_id,
+                'Payout Updated',
+                "Dispute resolved in your favor for order \"{$order->service_name_snapshot}\". Payout released.",
+                [
+                    'type' => 'payout_updated',
+                    'screen' => 'earnings',
+                    'booking_id' => (string) $order->id,
+                    'status' => 'resolved_payout',
+                ]
+            );
+        }
+
+        return $order;
     }
 
     /**
@@ -841,6 +1026,22 @@ class ServiceOrderService
 
             return $appointment;
         });
+
+        if ($resolution === 'payout') {
+            app(PushNotificationService::class)->notifyAdmin(
+                (int) $appointment->admin_id,
+                'Payout Updated',
+                "Cancellation review resolved in your favor for \"{$appointment->title}\". Payout released.",
+                [
+                    'type' => 'payout_updated',
+                    'screen' => 'earnings',
+                    'appointment_id' => (string) $appointment->id,
+                    'status' => 'resolved_payout',
+                ]
+            );
+        }
+
+        return $appointment;
     }
 
     /**
@@ -924,6 +1125,22 @@ class ServiceOrderService
 
             return $appointment;
         });
+
+        if ($resolution === 'payout') {
+            app(PushNotificationService::class)->notifyAdmin(
+                (int) $appointment->admin_id,
+                'Payout Updated',
+                "No-show review resolved in your favor for \"{$appointment->title}\". Payout released.",
+                [
+                    'type' => 'payout_updated',
+                    'screen' => 'earnings',
+                    'appointment_id' => (string) $appointment->id,
+                    'status' => 'resolved_payout',
+                ]
+            );
+        }
+
+        return $appointment;
     }
 
     /**
