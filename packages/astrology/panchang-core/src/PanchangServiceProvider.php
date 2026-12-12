@@ -60,6 +60,12 @@ class PanchangServiceProvider extends ServiceProvider
         // JME FFI (preserve pre-bound instance if already registered)
         if (!$this->app->bound(JmeEphFFI::class)) {
             $this->app->singleton(JmeEphFFI::class, function ($app): JmeEphFFI {
+                if (!extension_loaded('ffi') || !class_exists(\FFI::class)) {
+                    throw new \RuntimeException(
+                        'PHP FFI extension is not available on this host. Configure ASTRO_CALCULATION_DRIVER=remote to offload ephemeris calculations.'
+                    );
+                }
+
                 $libraryPath = config('panchang.library_path')
                     ?? config('jmeeph.library_path')
                     ?? (class_exists(\App\Services\Astrology\NativeEphemerisResolver::class) ? \App\Services\Astrology\NativeEphemerisResolver::resolve() : null);

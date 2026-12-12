@@ -34,18 +34,7 @@ use Throwable;
 
 class JajmanKundliReportApiController extends Controller
 {
-    public function __construct(
-        protected KundliCalculationHandler $kundliHandler,
-        protected CalculationJobManager $jobManager,
-        protected CalculationWorkerLauncher $workerLauncher,
-        protected KundliPdfService $pdfService,
-        protected JajmanAutoLinkService $autoLinkService,
-        protected DailyPanchangService $panchangService,
-        protected PersonalizedAstrologyService $personalizedAstrologyService,
-        protected PersonalizedDailyInterpretationService $dailyInterpretationService,
-        protected DetailedKundliReportService $detailedReportService,
-        protected PremiumKundliPdfService $premiumPdfService
-    ) {}
+    public function __construct() {}
 
     /**
      * Build practitioner branding snapshot from public profile and document settings.
@@ -168,7 +157,10 @@ class JajmanKundliReportApiController extends Controller
         }
 
         // 1. Update or create ProfessionalPublicProfile
-        $pubProfile = ProfessionalPublicProfile::firstOrCreate(['admin_id' => $admin->id]);
+        $pubProfile = ProfessionalPublicProfile::firstOrCreate(
+            ['admin_id' => $admin->id],
+            ['display_name' => $validated['display_name'] ?? $validated['business_name'] ?? $admin->name ?? 'Astrologer']
+        );
         $pubUpdates = [];
         if (!empty($validated['display_name']) || !empty($validated['business_name'])) {
             $pubUpdates['display_name'] = $validated['display_name'] ?? $validated['business_name'];
@@ -406,9 +398,9 @@ class JajmanKundliReportApiController extends Controller
             ];
 
             try {
-                $reportData = $this->detailedReportService->buildReportData($detailedPayload, $language);
+                $reportData = app(DetailedKundliReportService::class)->buildReportData($detailedPayload, $language);
                 $reportData['branding'] = $branding;
-                $pdfBinary = $this->premiumPdfService->generatePdf($reportData, $language, $branding);
+                $pdfBinary = app(PremiumKundliPdfService::class)->generatePdf($reportData, $language, $branding);
             } catch (Throwable $e) {
                 $isRendererUnavailable = str_contains($e->getMessage(), 'Hindi Kundli PDF generation requires headless Chromium')
                     || str_contains($e->getMessage(), 'Chromium binary was not found');
@@ -503,13 +495,14 @@ class JajmanKundliReportApiController extends Controller
         ];
 
         $normalized = KundliCalculationHandler::normalizePayload($calculationPayload);
-        $canonicalKey = $this->kundliHandler->computeCanonicalKey($normalized);
+        $kundliHandler = app(KundliCalculationHandler::class);
+        $canonicalKey = $kundliHandler->computeCanonicalKey($normalized);
 
         // Check cached calculation first
-        $chartData = $this->kundliHandler->getCachedResult($canonicalKey, $normalized);
+        $chartData = $kundliHandler->getCachedResult($canonicalKey, $normalized);
 
         if ($chartData === null) {
-            $lookup = $this->jobManager->findOrCreateJob(
+            $lookup = app(CalculationJobManager::class)->findOrCreateJob(
                 type: KundliCalculationHandler::TYPE,
                 payload: $normalized,
                 userId: null,
@@ -519,9 +512,9 @@ class JajmanKundliReportApiController extends Controller
             if ($lookup['ready'] && !empty($lookup['result'])) {
                 $chartData = $lookup['result'];
             } elseif (app()->environment('testing') || PHP_SAPI === 'cli') {
-                $chartData = $this->kundliHandler->calculate($normalized);
+                $chartData = $kundliHandler->calculate($normalized);
             } else {
-                $this->workerLauncher->launchWorkerForJob($lookup['job']);
+                app(CalculationWorkerLauncher::class)->launchWorkerForJob($lookup['job']);
                 return response()->json([
                     'success' => true,
                     'status' => 'pending',
@@ -544,7 +537,7 @@ class JajmanKundliReportApiController extends Controller
 
         // Render PDF binary via KundliPdfService
         try {
-            $pdfBinary = $this->pdfService->generatePdf($chartData, $language);
+            $pdfBinary = app(KundliPdfService::class)->generatePdf($chartData, $language);
         } catch (Throwable $e) {
             $isRendererUnavailable = str_contains($e->getMessage(), 'Hindi Kundli PDF generation requires headless Chromium');
             if ($isRendererUnavailable) {
@@ -671,7 +664,7 @@ class JajmanKundliReportApiController extends Controller
         }
 
         // 1. Resolve or create Jajman in practitioner's CRM (Task B3 rules)
-        $jajman = $this->autoLinkService->ensureJajmanForPerson($admin->id, $validated);
+        $jajman = app(JajmanAutoLinkService::class)->ensureJajmanForPerson($admin->id, $validated);
 
         // 2. Perform calculation & render PDF
         $dob = $validated['date_of_birth'];
@@ -700,9 +693,9 @@ class JajmanKundliReportApiController extends Controller
             ];
 
             try {
-                $reportData = $this->detailedReportService->buildReportData($detailedPayload, $language);
+                $reportData = app(DetailedKundliReportService::class)->buildReportData($detailedPayload, $language);
                 $reportData['branding'] = $branding;
-                $pdfBinary = $this->premiumPdfService->generatePdf($reportData, $language, $branding);
+                $pdfBinary = app(PremiumKundliPdfService::class)->generatePdf($reportData, $language, $branding);
             } catch (Throwable $e) {
                 $isRendererUnavailable = str_contains($e->getMessage(), 'Hindi Kundli PDF generation requires headless Chromium')
                     || str_contains($e->getMessage(), 'Chromium binary was not found');
@@ -811,12 +804,13 @@ class JajmanKundliReportApiController extends Controller
         ];
 
         $normalized = KundliCalculationHandler::normalizePayload($calculationPayload);
-        $canonicalKey = $this->kundliHandler->computeCanonicalKey($normalized);
+        $kundliHandler = app(KundliCalculationHandler::class);
+        $canonicalKey = $kundliHandler->computeCanonicalKey($normalized);
 
-        $chartData = $this->kundliHandler->getCachedResult($canonicalKey, $normalized);
+        $chartData = $kundliHandler->getCachedResult($canonicalKey, $normalized);
 
         if ($chartData === null) {
-            $lookup = $this->jobManager->findOrCreateJob(
+            $lookup = app(CalculationJobManager::class)->findOrCreateJob(
                 type: KundliCalculationHandler::TYPE,
                 payload: $normalized,
                 userId: null,
@@ -826,9 +820,9 @@ class JajmanKundliReportApiController extends Controller
             if ($lookup['ready'] && !empty($lookup['result'])) {
                 $chartData = $lookup['result'];
             } elseif (app()->environment('testing') || PHP_SAPI === 'cli') {
-                $chartData = $this->kundliHandler->calculate($normalized);
+                $chartData = $kundliHandler->calculate($normalized);
             } else {
-                $this->workerLauncher->launchWorkerForJob($lookup['job']);
+                app(CalculationWorkerLauncher::class)->launchWorkerForJob($lookup['job']);
                 return response()->json([
                     'success' => true,
                     'status' => 'pending',
@@ -859,7 +853,7 @@ class JajmanKundliReportApiController extends Controller
 
         // Render PDF binary via KundliPdfService
         try {
-            $pdfBinary = $this->pdfService->generatePdf($chartData, $language);
+            $pdfBinary = app(KundliPdfService::class)->generatePdf($chartData, $language);
         } catch (Throwable $e) {
             $isRendererUnavailable = str_contains($e->getMessage(), 'Hindi Kundli PDF generation requires headless Chromium');
             if ($isRendererUnavailable) {
@@ -1007,12 +1001,21 @@ class JajmanKundliReportApiController extends Controller
 
         // Compute Panchang
         try {
-            $panchangData = $this->panchangService->getDailyPanchang(
-                date: $targetDate,
-                latitude: $lat,
-                longitude: $lng,
-                timezone: $tz
-            );
+            if (config('astrology.driver') === 'remote') {
+                $panchangData = app(\App\Services\Astrology\Calculation\Handlers\DailyPanchangCalculationHandler::class)->calculate([
+                    'date' => $targetDate,
+                    'latitude' => $lat,
+                    'longitude' => $lng,
+                    'timezone' => $tz,
+                ]);
+            } else {
+                $panchangData = app(DailyPanchangService::class)->getDailyPanchang(
+                    date: $targetDate,
+                    latitude: $lat,
+                    longitude: $lng,
+                    timezone: $tz
+                );
+            }
         } catch (Throwable $e) {
             Log::error("Daily Panchang calculation failed: {$e->getMessage()}", [
                 'jajman_id' => $jajman->id,
@@ -1036,7 +1039,7 @@ class JajmanKundliReportApiController extends Controller
 
         // Render PDF binary
         try {
-            $pdfBinary = $this->pdfService->generatePanchangPdf($panchangData, $branding, $location, $language);
+            $pdfBinary = app(KundliPdfService::class)->generatePanchangPdf($panchangData, $branding, $location, $language);
         } catch (Throwable $e) {
             $isRendererUnavailable = str_contains($e->getMessage(), 'Hindi Panchang PDF generation requires headless Chromium');
             if ($isRendererUnavailable) {
@@ -1219,16 +1222,29 @@ class JajmanKundliReportApiController extends Controller
 
         // Compute Daily Insights
         try {
-            $calcResult = $this->personalizedAstrologyService->computePersonalizedInsights(
-                birthDate: $dob,
-                birthTime: $birthTime,
-                precision: $precision,
-                approximateWindow: null,
-                latitude: $lat,
-                longitude: $lng,
-                timezone: $tz,
-                targetDate: $targetDate
-            );
+            if (config('astrology.driver') === 'remote') {
+                $calcResult = app(\App\Services\Astrology\Calculation\Handlers\PersonalizedInsightsCalculationHandler::class)->calculate([
+                    'birth_date' => $dob,
+                    'birth_time' => $birthTime,
+                    'precision' => $precision,
+                    'approximate_window' => null,
+                    'latitude' => $lat,
+                    'longitude' => $lng,
+                    'timezone' => $tz,
+                    'target_date' => $targetDate,
+                ]);
+            } else {
+                $calcResult = app(PersonalizedAstrologyService::class)->computePersonalizedInsights(
+                    birthDate: $dob,
+                    birthTime: $birthTime,
+                    precision: $precision,
+                    approximateWindow: null,
+                    latitude: $lat,
+                    longitude: $lng,
+                    timezone: $tz,
+                    targetDate: $targetDate
+                );
+            }
 
             $dummyProfile = new UserAstrologyProfile([
                 'id' => $jajman->id,
@@ -1238,7 +1254,7 @@ class JajmanKundliReportApiController extends Controller
                 'birth_time_precision' => $precision,
             ]);
 
-            $insights = $this->dailyInterpretationService->interpret($calcResult, $dummyProfile, $language);
+            $insights = app(PersonalizedDailyInterpretationService::class)->interpret($calcResult, $dummyProfile, $language);
         } catch (Throwable $e) {
             Log::error("Personalized daily insights computation failed: {$e->getMessage()}", [
                 'jajman_id' => $jajman->id,
@@ -1263,7 +1279,7 @@ class JajmanKundliReportApiController extends Controller
 
         // Render PDF binary
         try {
-            $pdfBinary = $this->pdfService->generateDailyInsightsPdf($insights, $branding, $native, $language);
+            $pdfBinary = app(KundliPdfService::class)->generateDailyInsightsPdf($insights, $branding, $native, $language);
         } catch (Throwable $e) {
             $isRendererUnavailable = str_contains($e->getMessage(), 'Hindi Daily Insights PDF generation requires headless Chromium');
             if ($isRendererUnavailable) {
