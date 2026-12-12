@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Api\UpdateAstrologerFcmTokenRequest;
 use App\Models\Admin;
 use App\Models\Astrologer;
 use App\Models\Review;
@@ -332,9 +333,28 @@ class AdminAuthController extends Controller
     return $this->astroAuthResponse($admin, 'Login successful.');
   }
 
+  public function updateFcmToken(UpdateAstrologerFcmTokenRequest $request)
+  {
+    /** @var Admin $admin */
+    $admin = $request->user();
+    $admin->fcm_token = $request->validated('fcm_token');
+    $admin->save();
+
+    return response()->json([
+      'success' => true,
+      'message' => 'FCM token updated successfully.',
+      'fcm_token' => $admin->fcm_token,
+    ]);
+  }
+
   public function logout(Request $request)
   {
-    $request->user()->tokens()->delete();
+    $admin = $request->user();
+    if ($admin) {
+      $admin->fcm_token = null;
+      $admin->save();
+      $admin->tokens()->delete();
+    }
     return response()->json(['message' => 'Logged out successfully']);
   }
 }

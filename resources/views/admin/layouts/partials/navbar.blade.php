@@ -79,6 +79,12 @@
                             </a>
                         </li>
                         <li class="menu-item">
+                            <a href="{{ route('fcm.create') }}">
+                                <span class="menu-icon"><i class="fas fa-bell"></i></span>
+                                <span class="menu-title">Test FCM Center</span>
+                            </a>
+                        </li>
+                        <li class="menu-item">
                             <a href="{{ route('admin.monetization.index') }}">
                                 <span class="menu-icon"><i class="fas fa-scale-balanced"></i></span>
                                 <span class="menu-title">Service Monetization</span>
@@ -189,7 +195,7 @@
                                     </li>
                                     <li class="menu-item">
                                         <a href="{{ route('fcm.create') }}">
-                                            <span class="menu-title">{{ trans('navbar.notification')}}</span>
+                                            <span class="menu-title">Test FCM Center</span>
                                         </a>
                                     </li>
                                 </ul>

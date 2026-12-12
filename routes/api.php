@@ -103,6 +103,7 @@ Route::prefix('astrologer')->group(function () {
     // 🔐 Protected Routes for Astrologers
     Route::middleware(['auth:sanctum', 'role:Astrologer'])->group(function () {
         Route::get('/me', [AdminAuthController::class, 'me']);
+        Route::post('/fcm-token', [AdminAuthController::class, 'updateFcmToken']);
         Route::post('/logout', [AdminAuthController::class, 'logout']);
 
         Route::get('/chat-sessions', [AstrologerChatController::class, 'chatSessions']);
