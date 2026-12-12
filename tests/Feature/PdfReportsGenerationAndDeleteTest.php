@@ -224,4 +224,24 @@ class PdfReportsGenerationAndDeleteTest extends TestCase
         Storage::disk('local')->assertMissing($filePath);
         $this->assertDatabaseMissing('jajman_kundli_reports', ['id' => $report->id]);
     }
+
+    public function test_jajman_profile_update_endpoint_updates_overview_fields(): void
+    {
+        Sanctum::actingAs($this->admin, ['*']);
+
+        $res = $this->putJson("/api/astrologer/jajmans/{$this->jajman->id}", [
+            'name' => 'Kavita Sharma',
+            'phone' => '9988776655',
+            'email' => 'kavita.sharma@example.com',
+            'city' => 'Haridwar',
+            'gender' => 'female',
+        ]);
+
+        $res->assertOk()
+            ->assertJsonPath('status', 'success')
+            ->assertJsonPath('data.name', 'Kavita Sharma')
+            ->assertJsonPath('data.phone', '9988776655')
+            ->assertJsonPath('data.city', 'Haridwar')
+            ->assertJsonPath('data.gender', 'female');
+    }
 }

@@ -41,17 +41,35 @@
             src: url('{{ $fontBold }}') format('truetype');
         }
         @page {
-            margin: 28px 30px 32px 30px;
+            margin: 42px 42px 46px 42px;
             size: A4 portrait;
         }
         body, table, td, th, div, span, p {
             font-family: {!! $locale === 'hi' ? 'NotoDevanagari, sans-serif' : "'DejaVu Sans', sans-serif" !!};
         }
-        body {
-            font-size: 9px;
-            color: #2D3748;
-            line-height: 1.45;
-            background-color: #FFFFFF;
+        html, body {
+            font-size: 10pt;
+            color: #2B1B17;
+            line-height: 1.55;
+            background-color: #FAF5E8;
+        }
+        .patrika-bg {
+            position: fixed;
+            top: -42px; left: -42px; right: -42px; bottom: -46px;
+            background-color: #FAF5E8;
+            z-index: -20;
+        }
+        .patrika-border-outer {
+            position: fixed;
+            top: -26px; left: -26px; right: -26px; bottom: -28px;
+            border: 2.2px solid #8B1E1E;
+            z-index: -10;
+        }
+        .patrika-border-inner {
+            position: fixed;
+            top: -20px; left: -20px; right: -20px; bottom: -22px;
+            border: 1px solid #C59B27;
+            z-index: -10;
         }
         .devanagari {
             font-family: NotoDevanagari, sans-serif !important;
@@ -100,27 +118,27 @@
 
         /* Section Styling */
         .section-box {
-            background-color: #FAFCFE;
-            border: 1px solid #E2E8F0;
-            border-radius: 4px;
-            padding: 6px 10px;
-            margin-bottom: 8px;
+            background-color: #FFFDF7;
+            border: 1.2px solid #C59B27;
+            border-radius: 6px;
+            padding: 10px 14px;
+            margin-bottom: 12px;
             page-break-inside: avoid;
         }
         .section-title {
-            font-size: 11px;
+            font-size: 13pt;
             font-weight: bold;
-            color: #8C1D40;
-            border-bottom: 1px solid #E2E8F0;
-            padding-bottom: 4px;
-            margin-bottom: 6px;
+            color: #8B1E1E;
+            border-bottom: 1.5px solid #C59B27;
+            padding-bottom: 5px;
+            margin-bottom: 8px;
         }
         .sub-title {
-            font-size: 9.5px;
+            font-size: 11pt;
             font-weight: bold;
-            color: #1A365D;
-            margin-top: 5px;
-            margin-bottom: 3px;
+            color: #6B1616;
+            margin-top: 8px;
+            margin-bottom: 4px;
         }
 
         /* Tables */
@@ -128,26 +146,28 @@
             width: 100%;
             border-collapse: collapse;
             table-layout: fixed;
-            margin-bottom: 6px;
+            margin-bottom: 10px;
+            background-color: #FFFDF7;
         }
         table.data-table th {
-            background-color: #EDF2F7;
-            color: #2D3748;
-            font-size: 8px;
+            background-color: #8B1E1E;
+            color: #FAF5E8;
+            font-size: 9.5pt;
             font-weight: bold;
             text-align: left;
-            padding: 4px 5px;
-            border: 1px solid #CBD5E0;
+            padding: 6px 8px;
+            border: 1px solid #8B1E1E;
         }
         table.data-table td {
-            font-size: 8px;
-            padding: 3.5px 5px;
-            border: 1px solid #E2E8F0;
+            font-size: 9.5pt;
+            padding: 5.5px 8px;
+            border: 1px solid #DFCFAF;
+            color: #2B1B17;
             vertical-align: top;
             word-wrap: break-word;
         }
         table.data-table tr:nth-child(even) td {
-            background-color: #F7FAFC;
+            background-color: #FBF4E4;
         }
 
         /* Callout Boxes */
@@ -224,6 +244,9 @@
     </style>
 </head>
 <body class="locale-{{ $locale }}">
+    <div class="patrika-bg"></div>
+    <div class="patrika-border-outer"></div>
+    <div class="patrika-border-inner"></div>
 
     @php
         $sec1 = $report['sections']['sec1_cover'] ?? [];

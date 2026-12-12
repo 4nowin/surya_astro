@@ -118,13 +118,13 @@ class SvgVargaRenderer
             }
         }
 
-        // Background styling
-        $svg .= '<rect x="0" y="0" width="400" height="400" fill="#FFFDF8" stroke="#D4AF37" stroke-width="2.5" rx="3"/>';
+        // Background styling (Warm Ivory with Deep Maroon & Gold Patrika lines)
+        $svg .= '<rect x="0" y="0" width="400" height="400" fill="#FFFDF7" stroke="#8B1E1E" stroke-width="2.6" rx="3"/>';
 
-        // Outer diamond and diagonal lines
-        $svg .= '<line x1="0" y1="0" x2="400" y2="400" stroke="#C59B27" stroke-width="1.6"/>';
-        $svg .= '<line x1="0" y1="400" x2="400" y2="0" stroke="#C59B27" stroke-width="1.6"/>';
-        $svg .= '<polygon points="200,0 400,200 200,400 0,200" fill="none" stroke="#C59B27" stroke-width="1.6"/>';
+        // Outer diamond and diagonal lines in traditional deep maroon
+        $svg .= '<line x1="0" y1="0" x2="400" y2="400" stroke="#8B1E1E" stroke-width="1.5"/>';
+        $svg .= '<line x1="0" y1="400" x2="400" y2="0" stroke="#8B1E1E" stroke-width="1.5"/>';
+        $svg .= '<polygon points="200,0 400,200 200,400 0,200" fill="none" stroke="#8B1E1E" stroke-width="1.6"/>';
 
         // Render each house
         for ($hNum = 1; $hNum <= 12; $hNum++) {
@@ -139,7 +139,12 @@ class SvgVargaRenderer
                     : (string) $rashiId;
 
                 $svg .= sprintf(
-                    '<text x="%d" y="%d" font-family="%s" font-size="14" font-weight="bold" fill="#8C1D40" text-anchor="middle">%s</text>',
+                    '<circle cx="%d" cy="%d" r="10.5" fill="#FAF5E8" stroke="#C59B27" stroke-width="1.1"/>',
+                    $coords['rashi_x'],
+                    $coords['rashi_y'] - 4
+                );
+                $svg .= sprintf(
+                    '<text x="%d" y="%d" font-family="%s" font-size="13" font-weight="bold" fill="#8B1E1E" text-anchor="middle">%s</text>',
                     $coords['rashi_x'],
                     $coords['rashi_y'],
                     $fontFamily,
@@ -180,7 +185,7 @@ class SvgVargaRenderer
                         $lineText = implode(' ', $chunk);
                         $lineY = $startY + ($lineIdx * 13);
                         $svg .= sprintf(
-                            '<text x="%d" y="%d" font-family="%s" font-size="12" font-weight="bold" fill="#0F2942" text-anchor="middle">%s</text>',
+                            '<text x="%d" y="%d" font-family="%s" font-size="12" font-weight="bold" fill="#2B1B17" text-anchor="middle">%s</text>',
                             $coords['planets_x'],
                             $lineY,
                             $fontFamily,
