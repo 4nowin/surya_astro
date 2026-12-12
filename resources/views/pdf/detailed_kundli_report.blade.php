@@ -2,7 +2,7 @@
 <html lang="{{ $locale }}">
 <head>
     <meta http-equiv="Content-Type" content="text/html; charset=utf-8"/>
-    <title>{{ $report['sections']['sec1_cover']['title'] ?? 'Astro Setu Detailed Kundli Report' }}</title>
+    <title>{{ $report['sections']['sec1_cover']['title'] ?? 'Detailed Janam Kundli Report' }}</title>
     <style>
         @font-face {
             font-family: 'NotoDevanagari';
@@ -287,8 +287,8 @@
                             <div class="brand-sub">{{ $branding['practitioner_name'] }} &bull; {{ $branding['headline'] ?? '' }}</div>
                         @endif
                     @else
-                        <div class="brand-title">ASTRO SETU</div>
-                        <div class="brand-sub">Vedic Wisdom & Computational Precision</div>
+                        <div class="brand-title">{{ $locale === 'hi' ? 'वैदिक जन्म पत्रिका' : 'VEDIC JANAM PATRIKA' }}</div>
+                        <div class="brand-sub">{{ $locale === 'hi' ? 'परामर्श एवं ज्योतिष विश्लेषण' : 'Personalised Vedic Astrology Report' }}</div>
                     @endif
                 </td>
                 <td style="width: 50%;">
@@ -459,52 +459,60 @@
                 <div>{{ $sec3['reason'] ?? '' }}</div>
             </div>
         @else
-            <table class="grid-2col">
-                <tr>
-                    <td style="width: 42%; vertical-align: middle; text-align: center;">
-                        @if(!empty($sec3['svg']))
-                            <img src="data:image/svg+xml;charset=utf-8;base64,{{ base64_encode($sec3['svg']) }}" style="width: 185px; height: 185px; max-width: 185px; max-height: 185px; display: block; margin: 0 auto;" width="185" height="185" alt="D-1 Lagna Kundli"/>
-                        @endif
-                    </td>
-                    <td style="width: 58%; vertical-align: top; padding-left: 2%;">
-                        <div class="sub-title">
-                            {{ $locale === 'hi' ? 'लग्न: ' : 'Lagna (Ascendant): ' }}
-                            {{ $sec3['ascendant']['name'] ?? '—' }} ({{ $sec3['ascendant']['longitude'] ?? '' }})
-                        </div>
-                        <table class="data-table">
-                            <thead>
-                                <tr>
-                                    <th style="width: 20%;">{{ $locale === 'hi' ? 'ग्रह' : 'Planet' }}</th>
-                                    <th style="width: 25%;">{{ $locale === 'hi' ? 'राशि' : 'Sign' }}</th>
-                                    <th style="width: 14%;">{{ $locale === 'hi' ? 'भाव' : 'House' }}</th>
-                                    <th style="width: 23%;">{{ $locale === 'hi' ? 'नक्षत्र' : 'Nakshatra' }}</th>
-                                    <th style="width: 18%;">{{ $locale === 'hi' ? 'अवस्था' : 'State' }}</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                @foreach($sec3['planets'] as $p)
-                                    <tr>
-                                        <td style="font-weight: bold;">
-                                            {{ $p['name'] }}
-                                            @if($p['is_retrograde']) <span style="color:#C53030;">[R]</span> @endif
-                                            @if($p['is_combust']) <span style="color:#DD6B20;">*</span> @endif
-                                        </td>
-                                        <td>{{ $p['rashi'] }}</td>
-                                        <td style="text-align: center;">{{ $p['house'] }}</td>
-                                        <td>{{ $p['nakshatra'] }} ({{ $p['pada'] }})</td>
-                                        <td>{{ $p['is_retrograde'] ? ($locale === 'hi' ? 'वक्री' : 'Retrograde') : ($locale === 'hi' ? 'मार्गी' : 'Direct') }}</td>
-                                    </tr>
-                                @endforeach
-                            </tbody>
-                        </table>
-                        <div style="font-size: 7.5px; color: #718096; margin-top: 2px;">
-                            {{ $locale === 'hi' ? '[R] = वक्री ग्रह | * = अस्त (Combust) ग्रह' : '[R] = Retrograde Motion | * = Combust with Sun' }}
-                        </div>
-                    </td>
-                </tr>
+            <div style="text-align: center; padding: 14pt 0;">
+                <div class="sub-title" style="text-align: center; margin-bottom: 10pt;">
+                    {{ $locale === 'hi' ? 'लग्न: ' : 'Lagna (Ascendant): ' }}
+                    {{ $sec3['ascendant']['name'] ?? '—' }} ({{ $sec3['ascendant']['longitude'] ?? '' }})
+                </div>
+                @if(!empty($sec3['svg']))
+                    <img src="data:image/svg+xml;charset=utf-8;base64,{{ base64_encode($sec3['svg']) }}" style="width: 245pt; height: 245pt; max-width: 245pt; max-height: 245pt; display: block; margin: 0 auto;" width="245" height="245" alt="D-1 Lagna Kundli"/>
+                @endif
+                <div style="font-size: 9pt; color: #5D4037; margin-top: 10pt;">
+                    {{ $locale === 'hi' ? 'यह जन्म लग्न कुण्डली (D-1) जातक के व्यक्तित्व, शारीरिक स्वास्थ्य, जीवन दिशा एवं द्वादश भावों का मूल आधार है।' : 'The D-1 Lagna Kundli represents the foundational birth chart governing life direction, temperament, vitality, and all twelve houses.' }}
+                </div>
+            </div>
+        </div>
+
+        <div class="page-break"></div>
+
+        <div class="section-box">
+            <div class="section-title">
+                {{ $locale === 'hi' ? 'ग्रह स्थिति एवं अंश तालिका (D-1)' : 'Planetary Positions & Degrees (D-1)' }}
+                <span class="badge badge-certified" style="float: right;">CERTIFIED</span>
+            </div>
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th style="width: 20%;">{{ $locale === 'hi' ? 'ग्रह' : 'Planet' }}</th>
+                        <th style="width: 25%;">{{ $locale === 'hi' ? 'राशि' : 'Sign' }}</th>
+                        <th style="width: 14%;">{{ $locale === 'hi' ? 'भाव' : 'House' }}</th>
+                        <th style="width: 23%;">{{ $locale === 'hi' ? 'नक्षत्र' : 'Nakshatra' }}</th>
+                        <th style="width: 18%;">{{ $locale === 'hi' ? 'अवस्था' : 'State' }}</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach($sec3['planets'] as $p)
+                        <tr>
+                            <td style="font-weight: bold;">
+                                {{ $p['name'] }}
+                                @if($p['is_retrograde']) <span style="color:#C53030;">[R]</span> @endif
+                                @if($p['is_combust']) <span style="color:#DD6B20;">*</span> @endif
+                            </td>
+                            <td>{{ $p['rashi'] }}</td>
+                            <td style="text-align: center;">{{ $p['house'] }}</td>
+                            <td>{{ $p['nakshatra'] }} ({{ $p['pada'] }})</td>
+                            <td>{{ $p['is_retrograde'] ? ($locale === 'hi' ? 'वक्री' : 'Retrograde') : ($locale === 'hi' ? 'मार्गी' : 'Direct') }}</td>
+                        </tr>
+                    @endforeach
+                </tbody>
             </table>
+            <div style="font-size: 8pt; color: #718096; margin-top: 4pt;">
+                {{ $locale === 'hi' ? '[R] = वक्री ग्रह | * = अस्त (Combust) ग्रह' : '[R] = Retrograde Motion | * = Combust with Sun' }}
+            </div>
         @endif
     </div>
+
+    <div class="page-break"></div>
 
     {{-- ========================================== --}}
     {{-- SECTION 4: CHANDRA KUNDLI (MOON CHART)     --}}
@@ -520,21 +528,17 @@
         @if(!empty($sec4['is_suppressed']))
             <div class="alert-box alert-suppressed">{{ $sec4['reason'] ?? '' }}</div>
         @else
-            <table class="grid-2col">
-                <tr>
-                    <td style="width: 42%; vertical-align: middle; text-align: center;">
-                        @if(!empty($sec4['svg']))
-                            <img src="data:image/svg+xml;charset=utf-8;base64,{{ base64_encode($sec4['svg']) }}" style="width: 185px; height: 185px; max-width: 185px; max-height: 185px; display: block; margin: 0 auto;" width="185" height="185" alt="Chandra Kundli"/>
-                        @endif
-                    </td>
-                    <td style="width: 58%; vertical-align: middle; padding-left: 2%;">
-                        <div class="sub-title">{{ $locale === 'hi' ? 'चंद्र लग्न का शास्त्रीय महत्व' : 'Significance of Chandra Kundli' }}</div>
-                        <p style="font-size: 8.5px; line-height: 1.45; color: #2D3748;">
-                            {{ $sec4['summary'] ?? '' }}
-                        </p>
-                    </td>
-                </tr>
-            </table>
+            <div style="text-align: center; padding: 12pt 0;">
+                @if(!empty($sec4['svg']))
+                    <img src="data:image/svg+xml;charset=utf-8;base64,{{ base64_encode($sec4['svg']) }}" style="width: 245pt; height: 245pt; max-width: 245pt; max-height: 245pt; display: block; margin: 0 auto;" width="245" height="245" alt="Chandra Kundli"/>
+                @endif
+            </div>
+            <div style="margin-top: 10pt;">
+                <div class="sub-title">{{ $locale === 'hi' ? 'चंद्र लग्न का शास्त्रीय महत्व' : 'Significance of Chandra Kundli' }}</div>
+                <p style="font-size: 9.5pt; line-height: 1.55; color: #2D3748;">
+                    {{ $sec4['summary'] ?? '' }}
+                </p>
+            </div>
         @endif
     </div>
 
@@ -549,49 +553,47 @@
             <span class="badge badge-certified" style="float: right;">CERTIFIED</span>
         </div>
 
-        <table class="grid-2col">
-            <tr>
-                <td style="width: 42%; vertical-align: middle; text-align: center;">
-                    @if(!empty($sec5['svg']))
-                        <img src="data:image/svg+xml;charset=utf-8;base64,{{ base64_encode($sec5['svg']) }}" style="width: 185px; height: 185px; max-width: 185px; max-height: 185px; display: block; margin: 0 auto;" width="185" height="185" alt="D-9 Navamsha Chart"/>
-                    @endif
-                </td>
-                <td style="width: 58%; vertical-align: top; padding-left: 2%;">
-                    <div class="sub-title">{{ $locale === 'hi' ? 'वर्गोत्तम ग्रह (विशेष सामर्थ्य)' : 'Vargottama Planets (Peak Resilience)' }}</div>
-                    @if(!empty($sec5['vargottama_planets']))
-                        <table class="data-table">
-                            <thead>
-                                <tr>
-                                    <th>{{ $locale === 'hi' ? 'ग्रह' : 'Planet' }}</th>
-                                    <th>{{ $locale === 'hi' ? 'समान राशि (D-1 व D-9)' : 'Invariant Sign' }}</th>
-                                    <th>{{ $locale === 'hi' ? 'फल प्रभाव' : 'Influence' }}</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                @foreach($sec5['vargottama_planets'] as $vp)
-                                    <tr>
-                                        <td style="font-weight: bold; color: #8C1D40;">{{ $vp['name'] }}</td>
-                                        <td>{{ $vp['rashi'] }}</td>
-                                        <td>{{ $locale === 'hi' ? 'समान राशि में स्थित होने से आंतरिक सुदृढ़ता एवं स्थिरता प्राप्त' : 'Occupies identical rashi in D-1 & D-9, conferring enduring strength' }}</td>
-                                    </tr>
-                                @endforeach
-                            </tbody>
-                        </table>
-                    @else
-                        <div style="font-size: 8.5px; color: #718096; padding: 6px 0;">
-                            {{ $locale === 'hi' ? 'इस पत्रिका में कोई ग्रह वर्गोत्तम नहीं है। ग्रह नवांश में विभिन्न राशियों में विभाजित हैं।' : 'No planets occupy identical signs in both D-1 and D-9 charts.' }}
-                        </div>
-                    @endif
+        <div style="text-align: center; padding: 10pt 0;">
+            @if(!empty($sec5['svg']))
+                <img src="data:image/svg+xml;charset=utf-8;base64,{{ base64_encode($sec5['svg']) }}" style="width: 245pt; height: 245pt; max-width: 245pt; max-height: 245pt; display: block; margin: 0 auto;" width="245" height="245" alt="D-9 Navamsha Chart"/>
+            @endif
+        </div>
+        <div style="margin-top: 8pt;">
+            <div class="sub-title">{{ $locale === 'hi' ? 'वर्गोत्तम ग्रह (विशेष सामर्थ्य)' : 'Vargottama Planets (Peak Resilience)' }}</div>
+            @if(!empty($sec5['vargottama_planets']))
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th>{{ $locale === 'hi' ? 'ग्रह' : 'Planet' }}</th>
+                            <th>{{ $locale === 'hi' ? 'समान राशि (D-1 व D-9)' : 'Invariant Sign' }}</th>
+                            <th>{{ $locale === 'hi' ? 'फल प्रभाव' : 'Influence' }}</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach($sec5['vargottama_planets'] as $vp)
+                            <tr>
+                                <td style="font-weight: bold; color: #8C1D40;">{{ $vp['name'] }}</td>
+                                <td>{{ $vp['rashi'] }}</td>
+                                <td>{{ $locale === 'hi' ? 'समान राशि में स्थित होने से आंतरिक सुदृढ़ता एवं स्थिरता प्राप्त' : 'Occupies identical rashi in D-1 & D-9, conferring enduring strength' }}</td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            @else
+                <div style="font-size: 9pt; color: #718096; padding: 6px 0;">
+                    {{ $locale === 'hi' ? 'इस पत्रिका में कोई ग्रह वर्गोत्तम नहीं है। ग्रह नवांश में विभिन्न राशियों में विभाजित हैं।' : 'No planets occupy identical signs in both D-1 and D-9 charts.' }}
+                </div>
+            @endif
 
-                    @if(!empty($sec5['note']))
-                        <div class="alert-box alert-info" style="margin-top: 6px;">
-                            {{ $sec5['note'] }}
-                        </div>
-                    @endif
-                </td>
-            </tr>
-        </table>
+            @if(!empty($sec5['note']))
+                <div class="alert-box alert-info" style="margin-top: 6px;">
+                    {{ $sec5['note'] }}
+                </div>
+            @endif
+        </div>
     </div>
+
+    <div class="page-break"></div>
 
     {{-- ========================================== --}}
     {{-- SECTION 6: PARASHARI GRAHA DRISHTI MATRIX  --}}
@@ -751,6 +753,8 @@
         @endif
     </div>
 
+    <div class="page-break"></div>
+
     {{-- ========================================== --}}
     {{-- SECTION 10: CLASSICAL PLANETARY YOGAS      --}}
     {{-- ========================================== --}}
@@ -818,6 +822,8 @@
             {{ $sec11['ethical_guidance'] ?? '' }}
         </div>
     </div>
+
+    <div class="page-break"></div>
 
     {{-- ========================================== --}}
     {{-- SECTION 12: SATURN SADE SATI & DHAIYA      --}}
@@ -1010,7 +1016,9 @@
             $isHi = ("{{ $locale }}" === 'hi');
             $font = $fontMetrics->getFont($isHi ? "NotoDevanagari" : "DejaVu Sans", "normal");
             $size = 8;
-            $brandText = $isHi ? "एस्ट्रो सेतु — वैदिक ज्योतिष मंच" : "Astro Setu — Vedic Astrology Platform";
+            $brandText = @json(!empty($branding['practitioner_name'])
+                ? $branding['practitioner_name'] . (!empty($branding['headline']) ? ' — ' . $branding['headline'] : '')
+                : ($locale === 'hi' ? 'वैदिक ज्योतिष परामर्श पत्रिका' : 'Vedic Astrology Consultation Report'));
             $pdf->page_text(30, 815, $brandText, $font, $size, [0.45, 0.5, 0.58]);
             $pagePattern = $isHi ? "पृष्ठ {PAGE_NUM} / {PAGE_COUNT}" : "Page {PAGE_NUM} of {PAGE_COUNT}";
             $pdf->page_text(485, 815, $pagePattern, $font, $size, [0.45, 0.5, 0.58]);

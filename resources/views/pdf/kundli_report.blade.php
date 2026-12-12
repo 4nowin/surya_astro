@@ -1,6 +1,6 @@
 @extends('pdf.layouts.vedic_patrika')
 
-@section('title', $locale === 'hi' ? 'वैदिक जन्म कुण्डली - एस्ट्रो सेतु' : 'Janma Kundali Report - Astro Setu')
+@section('title', ($tier ?? 'free') === 'detailed' ? ($locale === 'hi' ? 'वैदिक जन्म कुण्डली' : 'Janma Kundali Report') : ($locale === 'hi' ? 'वैदिक जन्म कुण्डली - एस्ट्रो सेतु' : 'Janma Kundali Report - Astro Setu'))
 
 @section('content')
     @php

@@ -191,6 +191,8 @@ Route::prefix('astrologer')->group(function () {
         Route::post('/jajmans/{id}/daily-insights/reports', [JajmanKundliReportApiController::class, 'generateDailyInsights']);
         Route::post('/jajmans/{id}/daily-insights-report', [JajmanKundliReportApiController::class, 'generateDailyInsights']);
         Route::get('/reports', [JajmanKundliReportApiController::class, 'unifiedReports']);
+        Route::post('/reports/payment/order', [JajmanKundliReportApiController::class, 'createReportPaymentOrder']);
+        Route::post('/reports/payment/verify', [JajmanKundliReportApiController::class, 'verifyReportPayment']);
         Route::delete('/reports/{id}', [JajmanKundliReportApiController::class, 'destroy']);
         Route::get('/jajmans/reports', [JajmanKundliReportApiController::class, 'unifiedReports']);
         Route::get('/jajmans/{id}/reports', [JajmanKundliReportApiController::class, 'index']);

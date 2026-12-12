@@ -442,7 +442,7 @@ class KundliPdfService
      * @param string $locale 'en' or 'hi'
      * @return string Raw PDF bytes
      */
-    public function generatePdf(array $kundliData, string $locale = 'en'): string
+    public function generatePdf(array $kundliData, string $locale = 'en', ?array $branding = null, string $tier = 'free'): string
     {
         $normalizedData = $this->normalizeKundliDataForView($kundliData, $locale);
 
@@ -457,20 +457,20 @@ class KundliPdfService
             : null;
 
         // 1. Try Chromium renderer for native HarfBuzz complex-script shaping
-        $chromiumPdf = $this->tryRenderChromium($normalizedData, $locale, $lagnaSvg, $chandraSvg);
+        $chromiumPdf = $this->tryRenderChromium($normalizedData, $locale, $lagnaSvg, $chandraSvg, $branding, $tier);
         if ($chromiumPdf !== null && strlen($chromiumPdf) > 1000) {
             return $chromiumPdf;
         }
 
         // 2. Deterministic zero-dependency fallback: Dompdf with embedded Noto fonts
         Log::info("Basic Kundli PDF using Dompdf fallback engine for locale: {$locale}");
-        return $this->renderDompdf($normalizedData, $locale, $lagnaSvg, $chandraSvg);
+        return $this->renderDompdf($normalizedData, $locale, $lagnaSvg, $chandraSvg, $branding, $tier);
     }
 
     /**
      * Render PDF using headless Chromium with native HarfBuzz complex-script shaping.
      */
-    protected function tryRenderChromium(array $kundliData, string $locale, ?string $lagnaSvg, ?string $chandraSvg): ?string
+    protected function tryRenderChromium(array $kundliData, string $locale, ?string $lagnaSvg, ?string $chandraSvg, ?array $branding = null, string $tier = 'free'): ?string
     {
         $regPath = resource_path('fonts/NotoSansDevanagari-Regular.ttf');
         $boldPath = resource_path('fonts/NotoSansDevanagari-Bold.ttf');
@@ -489,6 +489,8 @@ class KundliPdfService
             'locale' => $locale,
             'lagnaSvg' => $lagnaSvg,
             'chandraSvg' => $chandraSvg,
+            'branding' => $branding,
+            'tier' => $tier,
             'fontRegular' => $fontRegular,
             'fontBold' => $fontBold,
         ])->render();
@@ -499,7 +501,7 @@ class KundliPdfService
     /**
      * Render PDF using Dompdf fallback with embedded Noto Sans Devanagari fonts.
      */
-    public function renderDompdf(array $kundliData, string $locale, ?string $lagnaSvg, ?string $chandraSvg): string
+    public function renderDompdf(array $kundliData, string $locale, ?string $lagnaSvg, ?string $chandraSvg, ?array $branding = null, string $tier = 'free'): string
     {
         $fontDir = storage_path('fonts');
         if (!is_dir($fontDir)) {
@@ -526,6 +528,8 @@ class KundliPdfService
             'locale' => $locale,
             'lagnaSvg' => $lagnaSvg,
             'chandraSvg' => $chandraSvg,
+            'branding' => $branding,
+            'tier' => $tier,
             'fontRegular' => $fontRegular,
             'fontBold' => $fontBold,
         ])->render();
@@ -551,7 +555,7 @@ class KundliPdfService
      * @param string $locale 'en' or 'hi'
      * @return string Raw PDF bytes
      */
-    public function generatePanchangPdf(array $panchangData, array $branding, array $location, string $locale = 'en'): string
+    public function generatePanchangPdf(array $panchangData, array $branding, array $location, string $locale = 'en', string $tier = 'free'): string
     {
         $regPath = resource_path('fonts/NotoSansDevanagari-Regular.ttf');
         $boldPath = resource_path('fonts/NotoSansDevanagari-Bold.ttf');
@@ -569,6 +573,7 @@ class KundliPdfService
             'branding' => $branding,
             'location' => $location,
             'locale' => $locale,
+            'tier' => $tier,
             'fontRegular' => $fontRegularChromium,
             'fontBold' => $fontBoldChromium,
         ])->render();
@@ -600,6 +605,7 @@ class KundliPdfService
             'branding' => $branding,
             'location' => $location,
             'locale' => $locale,
+            'tier' => $tier,
             'fontRegular' => str_replace('\\', '/', $regPath),
             'fontBold' => str_replace('\\', '/', $boldPath),
         ])->render();
@@ -625,7 +631,7 @@ class KundliPdfService
      * @param string $locale 'en' or 'hi'
      * @return string Raw PDF bytes
      */
-    public function generateDailyInsightsPdf(array $insightsData, array $branding, array $native, string $locale = 'en'): string
+    public function generateDailyInsightsPdf(array $insightsData, array $branding, array $native, string $locale = 'en', string $tier = 'free'): string
     {
         $regPath = resource_path('fonts/NotoSansDevanagari-Regular.ttf');
         $boldPath = resource_path('fonts/NotoSansDevanagari-Bold.ttf');
@@ -643,6 +649,7 @@ class KundliPdfService
             'branding' => $branding,
             'native' => $native,
             'locale' => $locale,
+            'tier' => $tier,
             'fontRegular' => $fontRegularChromium,
             'fontBold' => $fontBoldChromium,
         ])->render();
@@ -674,6 +681,7 @@ class KundliPdfService
             'branding' => $branding,
             'native' => $native,
             'locale' => $locale,
+            'tier' => $tier,
             'fontRegular' => str_replace('\\', '/', $regPath),
             'fontBold' => str_replace('\\', '/', $boldPath),
         ])->render();

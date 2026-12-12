@@ -10,6 +10,7 @@ use App\Models\CustomerAstrologerConsent;
 use App\Models\Jajman;
 use App\Models\JajmanBirthDetail;
 use App\Models\JajmanKundliReport;
+use App\Models\PractitionerReportPayment;
 use App\Models\ProfessionalDocumentSetting;
 use App\Models\ProfessionalPublicProfile;
 use App\Models\UserAstrologyProfile;
@@ -30,6 +31,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Razorpay\Api\Api as RazorpayApi;
 use Throwable;
 
 class JajmanKundliReportApiController extends Controller
@@ -43,7 +45,7 @@ class JajmanKundliReportApiController extends Controller
      * @param array<string, mixed>|null $customOverrides
      * @return array<string, mixed>
      */
-    public function buildBrandingSnapshot(Admin $admin, ?array $customOverrides = null): array
+    public function buildBrandingSnapshot(Admin $admin, ?array $customOverrides = null, string $tier = 'free'): array
     {
         $docSetting = null;
         $pubProfile = null;
@@ -94,7 +96,7 @@ class JajmanKundliReportApiController extends Controller
         $logoUrl = $customOverrides['logo_url']
             ?? ($docSetting?->logo_url ?: ($pubProfile?->profile_photo_url ?? null));
 
-        return [
+        $snapshot = [
             'practitioner_id' => $admin->id,
             'practitioner_name' => $practitionerName,
             'headline' => $headline,
@@ -103,9 +105,14 @@ class JajmanKundliReportApiController extends Controller
             'website' => $website,
             'city' => $city,
             'logo_url' => $logoUrl,
-            'platform_brand' => 'Astro Setu',
-            'platform_footer' => 'Powered by Astro Setu — Authentic Vedic Astrology Platform',
         ];
+
+        if ($tier !== 'detailed') {
+            $snapshot['platform_brand'] = 'Astro Setu';
+            $snapshot['platform_footer'] = 'Powered by Astro Setu — Authentic Vedic Astrology Platform';
+        }
+
+        return $snapshot;
     }
 
     /**
@@ -229,9 +236,198 @@ class JajmanKundliReportApiController extends Controller
      */
     protected function checkDetailedReportEntitlement(Admin $admin): ?JsonResponse
     {
-        // Preview / active entitlement hook.
-        // Decoupled from live payment gateway charging before pricing approval.
         return null;
+    }
+
+    /**
+     * Create a Razorpay order for a Detailed (White-Label) PDF report.
+     */
+    public function createReportPaymentOrder(Request $request): JsonResponse
+    {
+        $admin = $request->user();
+        if (!$admin) {
+            return response()->json(['success' => false, 'message' => 'Unauthenticated.'], 401);
+        }
+
+        $validated = $request->validate([
+            'report_type' => 'required|string|in:kundli,panchang,daily_insights',
+            'jajman_id' => 'nullable|integer',
+        ]);
+
+        $reportType = $validated['report_type'];
+        $amountInr = (int) config("reports.detailed_prices.{$reportType}", 49);
+        $amountPaise = $amountInr * 100;
+
+        $key = (string) config('services.razorpay.key');
+        $secret = (string) config('services.razorpay.secret');
+        if ($key === '' || $secret === '') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Razorpay gateway is not configured on the server.',
+            ], 500);
+        }
+
+        try {
+            $api = new RazorpayApi($key, $secret);
+            $order = $api->order->create([
+                'receipt' => 'rpt_' . $admin->id . '_' . $reportType . '_' . time(),
+                'amount' => $amountPaise,
+                'currency' => 'INR',
+                'notes' => [
+                    'admin_id' => (string) $admin->id,
+                    'jajman_id' => (string) ($validated['jajman_id'] ?? ''),
+                    'report_type' => $reportType,
+                ],
+            ]);
+
+            $payment = PractitionerReportPayment::create([
+                'admin_id' => $admin->id,
+                'jajman_id' => $validated['jajman_id'] ?? null,
+                'report_type' => $reportType,
+                'amount_inr' => $amountInr,
+                'amount_paise' => $amountPaise,
+                'currency' => 'INR',
+                'razorpay_order_id' => $order['id'],
+                'status' => 'created',
+            ]);
+
+            return response()->json([
+                'success' => true,
+                'data' => [
+                    'payment_record_id' => $payment->id,
+                    'order_id' => $order['id'],
+                    'amount' => $amountPaise,
+                    'amount_inr' => $amountInr,
+                    'currency' => 'INR',
+                    'key_id' => $key,
+                    'report_type' => $reportType,
+                ],
+            ]);
+        } catch (Throwable $e) {
+            Log::error('Report payment order creation failed', [
+                'admin_id' => $admin->id,
+                'report_type' => $reportType,
+                'error' => $e->getMessage(),
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'message' => 'Failed to create Razorpay order: ' . $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    /**
+     * Verify a Razorpay payment signature for a Detailed PDF report.
+     */
+    public function verifyReportPayment(Request $request): JsonResponse
+    {
+        $admin = $request->user();
+        if (!$admin) {
+            return response()->json(['success' => false, 'message' => 'Unauthenticated.'], 401);
+        }
+
+        $validated = $request->validate([
+            'razorpay_order_id' => 'required|string|max:100',
+            'razorpay_payment_id' => 'required|string|max:100',
+            'razorpay_signature' => 'required|string|max:255',
+        ]);
+
+        $payment = PractitionerReportPayment::where('admin_id', $admin->id)
+            ->where('razorpay_order_id', $validated['razorpay_order_id'])
+            ->first();
+
+        if (!$payment) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Payment order not found for this practitioner.',
+            ], 404);
+        }
+
+        $secret = (string) config('services.razorpay.secret');
+        $expectedSignature = hash_hmac(
+            'sha256',
+            $validated['razorpay_order_id'] . '|' . $validated['razorpay_payment_id'],
+            $secret
+        );
+
+        if (!hash_equals($expectedSignature, $validated['razorpay_signature'])) {
+            $payment->update(['status' => 'failed']);
+
+            return response()->json([
+                'success' => false,
+                'message' => 'Razorpay signature verification failed.',
+            ], 400);
+        }
+
+        $payment->update([
+            'razorpay_payment_id' => $validated['razorpay_payment_id'],
+            'razorpay_signature' => $validated['razorpay_signature'],
+            'status' => 'paid',
+            'paid_at' => now(),
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Payment verified successfully.',
+            'data' => [
+                'payment_id' => $payment->id,
+                'razorpay_payment_id' => $payment->razorpay_payment_id,
+                'report_type' => $payment->report_type,
+                'amount_inr' => $payment->amount_inr,
+            ],
+        ]);
+    }
+
+    /**
+     * Resolve and validate a paid, unused PractitionerReportPayment for detailed report generation.
+     *
+     * @return PractitionerReportPayment|JsonResponse
+     */
+    protected function resolvePaidDetailedReportPayment(Admin $admin, Request $request, string $reportType)
+    {
+        $paymentId = $request->input('payment_id');
+        $razorpayPaymentId = $request->input('razorpay_payment_id');
+        $priceInr = (int) config("reports.detailed_prices.{$reportType}", 49);
+
+        if (empty($paymentId) && empty($razorpayPaymentId)) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'PAYMENT_REQUIRED',
+                'message' => "Payment of ₹{$priceInr} is required to generate a Detailed White-Label report.",
+                'data' => [
+                    'report_type' => $reportType,
+                    'amount_inr' => $priceInr,
+                ],
+            ], 402);
+        }
+
+        $query = PractitionerReportPayment::where('admin_id', $admin->id)
+            ->where('report_type', $reportType)
+            ->where('status', 'paid')
+            ->whereNull('consumed_report_id');
+
+        if (!empty($paymentId)) {
+            $query->where('id', (int) $paymentId);
+        } else {
+            $query->where('razorpay_payment_id', (string) $razorpayPaymentId);
+        }
+
+        $payment = $query->first();
+
+        if (!$payment) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'INVALID_OR_USED_PAYMENT',
+                'message' => 'Valid unused payment not found for this Detailed report.',
+                'data' => [
+                    'report_type' => $reportType,
+                    'amount_inr' => $priceInr,
+                ],
+            ], 402);
+        }
+
+        return $payment;
     }
 
     /**
@@ -291,6 +487,8 @@ class JajmanKundliReportApiController extends Controller
             'language' => 'nullable|string|in:en,hi',
             'report_type' => 'nullable|string|in:basic,detailed',
             'tier' => 'nullable|string|in:free,detailed',
+            'payment_id' => 'nullable|integer',
+            'razorpay_payment_id' => 'nullable|string|max:100',
             'title' => 'nullable|string|max:191',
             'branding' => 'nullable|array',
             // Explicit manual birth detail overrides
@@ -310,10 +508,16 @@ class JajmanKundliReportApiController extends Controller
         $tier = $validated['tier'] ?? ($reportType === 'detailed' ? 'detailed' : 'free');
         $isDetailed = ($tier === 'detailed' || $reportType === 'detailed');
 
+        $paymentRecord = null;
         if ($isDetailed) {
             if ($entitlementResponse = $this->checkDetailedReportEntitlement($admin)) {
                 return $entitlementResponse;
             }
+            $paymentOrResponse = $this->resolvePaidDetailedReportPayment($admin, $request, 'kundli');
+            if ($paymentOrResponse instanceof JsonResponse) {
+                return $paymentOrResponse;
+            }
+            $paymentRecord = $paymentOrResponse;
         } else {
             if ($rateLimitResponse = $this->checkFreeDailyLimit($admin->id)) {
                 return $rateLimitResponse;
@@ -380,7 +584,7 @@ class JajmanKundliReportApiController extends Controller
             $isManualOverride = false;
         }
 
-        $branding = $this->buildBrandingSnapshot($admin, $validated['branding'] ?? null);
+        $branding = $this->buildBrandingSnapshot($admin, $validated['branding'] ?? null, $isDetailed ? 'detailed' : 'free');
 
         // Branch 1: Detailed Premium Kundli Report
         if ($isDetailed) {
@@ -473,6 +677,14 @@ class JajmanKundliReportApiController extends Controller
                 'generated_at' => now(),
             ]);
 
+            if ($paymentRecord) {
+                $paymentRecord->update([
+                    'status' => 'consumed',
+                    'consumed_report_id' => $report->id,
+                    'consumed_at' => now(),
+                ]);
+            }
+
             return response()->json([
                 'success' => true,
                 'message' => 'Detailed Kundli PDF generated and stored successfully.',
@@ -542,7 +754,7 @@ class JajmanKundliReportApiController extends Controller
 
         // Render PDF binary via KundliPdfService
         try {
-            $pdfBinary = app(KundliPdfService::class)->generatePdf($chartData, $language);
+            $pdfBinary = app(KundliPdfService::class)->generatePdf($chartData, $language, $branding, 'free');
         } catch (Throwable $e) {
             $isRendererUnavailable = str_contains($e->getMessage(), 'Hindi Kundli PDF generation requires headless Chromium');
             if ($isRendererUnavailable) {
@@ -649,6 +861,8 @@ class JajmanKundliReportApiController extends Controller
             'language' => 'nullable|string|in:en,hi',
             'report_type' => 'nullable|string|in:basic,detailed',
             'tier' => 'nullable|string|in:free,detailed',
+            'payment_id' => 'nullable|integer',
+            'razorpay_payment_id' => 'nullable|string|max:100',
             'title' => 'nullable|string|max:191',
             'branding' => 'nullable|array',
         ]);
@@ -658,10 +872,16 @@ class JajmanKundliReportApiController extends Controller
         $tier = $validated['tier'] ?? ($reportType === 'detailed' ? 'detailed' : 'free');
         $isDetailed = ($tier === 'detailed' || $reportType === 'detailed');
 
+        $paymentRecord = null;
         if ($isDetailed) {
             if ($entitlementResponse = $this->checkDetailedReportEntitlement($admin)) {
                 return $entitlementResponse;
             }
+            $paymentOrResponse = $this->resolvePaidDetailedReportPayment($admin, $request, 'kundli');
+            if ($paymentOrResponse instanceof JsonResponse) {
+                return $paymentOrResponse;
+            }
+            $paymentRecord = $paymentOrResponse;
         } else {
             if ($rateLimitResponse = $this->checkFreeDailyLimit($admin->id)) {
                 return $rateLimitResponse;
@@ -681,7 +901,7 @@ class JajmanKundliReportApiController extends Controller
         $city = $validated['birth_city'] ?? ($jajman->city ?: 'Unknown');
         $name = $validated['name'];
 
-        $branding = $this->buildBrandingSnapshot($admin, $validated['branding'] ?? null);
+        $branding = $this->buildBrandingSnapshot($admin, $validated['branding'] ?? null, $isDetailed ? 'detailed' : 'free');
 
         if ($isDetailed) {
             $detailedPayload = [
@@ -773,6 +993,14 @@ class JajmanKundliReportApiController extends Controller
                 'generated_at' => now(),
             ]);
 
+            if ($paymentRecord) {
+                $paymentRecord->update([
+                    'status' => 'consumed',
+                    'consumed_report_id' => $report->id,
+                    'consumed_at' => now(),
+                ]);
+            }
+
             return response()->json([
                 'success' => true,
                 'message' => 'Detailed Kundli PDF generated and Jajman linked to CRM successfully.',
@@ -863,7 +1091,7 @@ class JajmanKundliReportApiController extends Controller
 
         // Render PDF binary via KundliPdfService
         try {
-            $pdfBinary = app(KundliPdfService::class)->generatePdf($chartData, $language);
+            $pdfBinary = app(KundliPdfService::class)->generatePdf($chartData, $language, $branding, 'free');
         } catch (Throwable $e) {
             $isRendererUnavailable = str_contains($e->getMessage(), 'Hindi Kundli PDF generation requires headless Chromium');
             if ($isRendererUnavailable) {
@@ -976,10 +1204,6 @@ class JajmanKundliReportApiController extends Controller
             ], 404);
         }
 
-        if ($rateLimitResponse = $this->checkFreeDailyLimit($admin->id)) {
-            return $rateLimitResponse;
-        }
-
         $validated = $request->validate([
             'date' => 'nullable|date_format:Y-m-d',
             'latitude' => 'nullable|numeric|between:-90,90',
@@ -988,6 +1212,8 @@ class JajmanKundliReportApiController extends Controller
             'city' => 'nullable|string|max:191',
             'language' => 'nullable|string|in:en,hi',
             'tier' => 'nullable|string|in:free,detailed',
+            'payment_id' => 'nullable|integer',
+            'razorpay_payment_id' => 'nullable|string|max:100',
             'title' => 'nullable|string|max:191',
             'branding' => 'nullable|array',
         ]);
@@ -995,6 +1221,19 @@ class JajmanKundliReportApiController extends Controller
         $language = $validated['language'] ?? 'en';
         $tier = $validated['tier'] ?? JajmanKundliReport::TIER_FREE;
         $targetDate = $validated['date'] ?? now('Asia/Kolkata')->toDateString();
+
+        $paymentRecord = null;
+        if ($tier === JajmanKundliReport::TIER_DETAILED) {
+            $paymentOrResponse = $this->resolvePaidDetailedReportPayment($admin, $request, 'panchang');
+            if ($paymentOrResponse instanceof JsonResponse) {
+                return $paymentOrResponse;
+            }
+            $paymentRecord = $paymentOrResponse;
+        } else {
+            if ($rateLimitResponse = $this->checkFreeDailyLimit($admin->id)) {
+                return $rateLimitResponse;
+            }
+        }
 
         $birthDetail = $jajman->primaryBirthDetail ?? $jajman->birthDetails()->latest()->first();
 
@@ -1039,7 +1278,7 @@ class JajmanKundliReportApiController extends Controller
             ], 500);
         }
 
-        $branding = $this->buildBrandingSnapshot($admin, $validated['branding'] ?? null);
+        $branding = $this->buildBrandingSnapshot($admin, $validated['branding'] ?? null, $tier);
         $location = [
             'city' => $city,
             'latitude' => $lat,
@@ -1049,7 +1288,7 @@ class JajmanKundliReportApiController extends Controller
 
         // Render PDF binary
         try {
-            $pdfBinary = app(KundliPdfService::class)->generatePanchangPdf($panchangData, $branding, $location, $language);
+            $pdfBinary = app(KundliPdfService::class)->generatePanchangPdf($panchangData, $branding, $location, $language, $tier);
         } catch (Throwable $e) {
             $isRendererUnavailable = str_contains($e->getMessage(), 'Hindi Panchang PDF generation requires headless Chromium');
             if ($isRendererUnavailable) {
@@ -1119,6 +1358,14 @@ class JajmanKundliReportApiController extends Controller
             'generated_at' => now(),
         ]);
 
+        if ($paymentRecord) {
+            $paymentRecord->update([
+                'status' => 'consumed',
+                'consumed_report_id' => $report->id,
+                'consumed_at' => now(),
+            ]);
+        }
+
         return response()->json([
             'success' => true,
             'message' => 'Daily Panchang PDF generated and stored successfully.',
@@ -1148,14 +1395,12 @@ class JajmanKundliReportApiController extends Controller
             ], 404);
         }
 
-        if ($rateLimitResponse = $this->checkFreeDailyLimit($admin->id)) {
-            return $rateLimitResponse;
-        }
-
         $validated = $request->validate([
             'target_date' => 'nullable|date_format:Y-m-d',
             'language' => 'nullable|string|in:en,hi',
             'tier' => 'nullable|string|in:free,detailed',
+            'payment_id' => 'nullable|integer',
+            'razorpay_payment_id' => 'nullable|string|max:100',
             'title' => 'nullable|string|max:191',
             'branding' => 'nullable|array',
             // Explicit manual birth overrides
@@ -1172,6 +1417,19 @@ class JajmanKundliReportApiController extends Controller
         $language = $validated['language'] ?? 'en';
         $tier = $validated['tier'] ?? JajmanKundliReport::TIER_FREE;
         $targetDate = $validated['target_date'] ?? now('Asia/Kolkata')->toDateString();
+
+        $paymentRecord = null;
+        if ($tier === JajmanKundliReport::TIER_DETAILED) {
+            $paymentOrResponse = $this->resolvePaidDetailedReportPayment($admin, $request, 'daily_insights');
+            if ($paymentOrResponse instanceof JsonResponse) {
+                return $paymentOrResponse;
+            }
+            $paymentRecord = $paymentOrResponse;
+        } else {
+            if ($rateLimitResponse = $this->checkFreeDailyLimit($admin->id)) {
+                return $rateLimitResponse;
+            }
+        }
 
         $hasManualBirthParams = !empty($validated['date_of_birth'])
             && isset($validated['latitude'])
@@ -1278,7 +1536,7 @@ class JajmanKundliReportApiController extends Controller
             ], 500);
         }
 
-        $branding = $this->buildBrandingSnapshot($admin, $validated['branding'] ?? null);
+        $branding = $this->buildBrandingSnapshot($admin, $validated['branding'] ?? null, $tier);
         $native = [
             'name' => $name,
             'city' => $city,
@@ -1289,7 +1547,7 @@ class JajmanKundliReportApiController extends Controller
 
         // Render PDF binary
         try {
-            $pdfBinary = app(KundliPdfService::class)->generateDailyInsightsPdf($insights, $branding, $native, $language);
+            $pdfBinary = app(KundliPdfService::class)->generateDailyInsightsPdf($insights, $branding, $native, $language, $tier);
         } catch (Throwable $e) {
             $isRendererUnavailable = str_contains($e->getMessage(), 'Hindi Daily Insights PDF generation requires headless Chromium');
             if ($isRendererUnavailable) {
@@ -1362,6 +1620,14 @@ class JajmanKundliReportApiController extends Controller
             ],
             'generated_at' => now(),
         ]);
+
+        if ($paymentRecord) {
+            $paymentRecord->update([
+                'status' => 'consumed',
+                'consumed_report_id' => $report->id,
+                'consumed_at' => now(),
+            ]);
+        }
 
         return response()->json([
             'success' => true,

@@ -1,6 +1,6 @@
 @extends('pdf.layouts.vedic_patrika')
 
-@section('title', $locale === 'hi' ? 'दैनिक व्यक्तिगत भविष्यफल - एस्ट्रो सेतु' : 'Daily Personal Insights Report - Astro Setu')
+@section('title', ($tier ?? 'free') === 'detailed' ? ($locale === 'hi' ? 'दैनिक व्यक्तिगत भविष्यफल' : 'Daily Personal Insights Report') : ($locale === 'hi' ? 'दैनिक व्यक्तिगत भविष्यफल - एस्ट्रो सेतु' : 'Daily Personal Insights Report - Astro Setu'))
 
 @section('content')
     @php

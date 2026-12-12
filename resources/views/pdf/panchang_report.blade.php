@@ -1,6 +1,6 @@
 @extends('pdf.layouts.vedic_patrika')
 
-@section('title', $locale === 'hi' ? 'दैनिक पञ्चाङ्ग - एस्ट्रो सेतु' : 'Daily Vedic Panchanga Report - Astro Setu')
+@section('title', ($tier ?? 'free') === 'detailed' ? ($locale === 'hi' ? 'दैनिक पञ्चाङ्ग' : 'Daily Vedic Panchanga Report') : ($locale === 'hi' ? 'दैनिक पञ्चाङ्ग - एस्ट्रो सेतु' : 'Daily Vedic Panchanga Report - Astro Setu'))
 
 @section('content')
     @php

@@ -8,6 +8,7 @@ use App\Models\Admin;
 use App\Models\Jajman;
 use App\Models\JajmanBirthDetail;
 use App\Models\JajmanKundliReport;
+use App\Models\PractitionerReportPayment;
 use App\Services\Astrology\Calculation\Drivers\CalculationDriverInterface;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Config;
@@ -137,11 +138,17 @@ class PdfReportsGenerationAndDeleteTest extends TestCase
         Sanctum::actingAs($this->admin, ['*']);
 
         foreach (['free', 'detailed'] as $tier) {
-            $res = $this->postJson("/api/astrologer/jajmans/{$this->jajman->id}/panchang/reports", [
+            $payload = [
                 'language' => 'hi',
                 'tier' => $tier,
                 'target_date' => '2026-12-12',
-            ]);
+            ];
+            if ($tier === 'detailed') {
+                $payment = $this->createPaidPayment('panchang');
+                $payload['payment_id'] = $payment->id;
+            }
+
+            $res = $this->postJson("/api/astrologer/jajmans/{$this->jajman->id}/panchang/reports", $payload);
 
             $res->assertCreated()
                 ->assertJsonPath('success', true)
@@ -176,11 +183,17 @@ class PdfReportsGenerationAndDeleteTest extends TestCase
 
         foreach (['en', 'hi'] as $lang) {
             foreach (['free', 'detailed'] as $tier) {
-                $res = $this->postJson("/api/astrologer/jajmans/{$this->jajman->id}/daily-insights/reports", [
+                $payload = [
                     'language' => $lang,
                     'tier' => $tier,
                     'target_date' => '2026-12-12',
-                ]);
+                ];
+                if ($tier === 'detailed') {
+                    $payment = $this->createPaidPayment('daily_insights');
+                    $payload['payment_id'] = $payment->id;
+                }
+
+                $res = $this->postJson("/api/astrologer/jajmans/{$this->jajman->id}/daily-insights/reports", $payload);
 
                 $res->assertCreated()
                     ->assertJsonPath('success', true)
@@ -243,5 +256,195 @@ class PdfReportsGenerationAndDeleteTest extends TestCase
             ->assertJsonPath('data.phone', '9988776655')
             ->assertJsonPath('data.city', 'Haridwar')
             ->assertJsonPath('data.gender', 'female');
+    }
+
+    public function test_detailed_reports_require_verified_razorpay_payment_and_block_reuse(): void
+    {
+        Config::set('services.razorpay.key', 'rzp_test_123456');
+        Config::set('services.razorpay.secret', 'rzp_test_secret_abc');
+
+        Sanctum::actingAs($this->admin, ['*']);
+
+        // Unpaid detailed requests must fail with 402
+        $this->postJson("/api/astrologer/jajmans/{$this->jajman->id}/kundli/reports", [
+            'language' => 'en',
+            'tier' => 'detailed',
+        ])->assertStatus(402)->assertJsonPath('error_code', 'PAYMENT_REQUIRED');
+
+        $this->postJson("/api/astrologer/jajmans/{$this->jajman->id}/panchang/reports", [
+            'language' => 'en',
+            'tier' => 'detailed',
+        ])->assertStatus(402)->assertJsonPath('error_code', 'PAYMENT_REQUIRED');
+
+        $this->postJson("/api/astrologer/jajmans/{$this->jajman->id}/daily-insights/reports", [
+            'language' => 'en',
+            'tier' => 'detailed',
+        ])->assertStatus(402)->assertJsonPath('error_code', 'PAYMENT_REQUIRED');
+
+        // Verify Razorpay signature flow
+        $orderRecord = PractitionerReportPayment::create([
+            'admin_id' => $this->admin->id,
+            'jajman_id' => $this->jajman->id,
+            'report_type' => 'panchang',
+            'amount_inr' => 9,
+            'amount_paise' => 900,
+            'currency' => 'INR',
+            'razorpay_order_id' => 'order_test_panchang_01',
+            'status' => 'created',
+        ]);
+
+        $paymentIdStr = 'pay_test_panchang_01';
+        $sig = hash_hmac('sha256', 'order_test_panchang_01|' . $paymentIdStr, 'rzp_test_secret_abc');
+
+        $verifyRes = $this->postJson('/api/astrologer/reports/payment/verify', [
+            'razorpay_order_id' => 'order_test_panchang_01',
+            'razorpay_payment_id' => $paymentIdStr,
+            'razorpay_signature' => $sig,
+        ]);
+
+        $verifyRes->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.payment_id', $orderRecord->id);
+
+        $mockDriver = Mockery::mock(CalculationDriverInterface::class);
+        $mockDriver->shouldReceive('calculateDailyPanchang')
+            ->once()
+            ->andReturn([
+                'date' => '2026-12-12',
+                'panchanga' => [
+                    'tithi' => ['name' => 'Shukla Tritiya', 'end_time' => '18:20'],
+                    'nakshatra' => ['name' => 'Shravana', 'end_time' => '21:10'],
+                    'yoga' => ['name' => 'Siddha'],
+                    'karana' => ['name' => 'Taitila'],
+                    'vara' => ['name' => 'Saturday'],
+                ],
+                'sun' => ['sunrise' => '06:55', 'sunset' => '17:20'],
+            ]);
+        $this->app->instance(CalculationDriverInterface::class, $mockDriver);
+
+        // First generation with verified payment succeeds
+        $this->postJson("/api/astrologer/jajmans/{$this->jajman->id}/panchang/reports", [
+            'language' => 'en',
+            'tier' => 'detailed',
+            'payment_id' => $orderRecord->id,
+        ])->assertCreated();
+
+        // Reusing same payment_id must be rejected with 402
+        $this->postJson("/api/astrologer/jajmans/{$this->jajman->id}/panchang/reports", [
+            'language' => 'en',
+            'tier' => 'detailed',
+            'payment_id' => $orderRecord->id,
+        ])->assertStatus(402)->assertJsonPath('error_code', 'INVALID_OR_USED_PAYMENT');
+    }
+
+    public function test_free_vs_detailed_branding_and_kundli_page_count(): void
+    {
+        $mockDriver = Mockery::mock(CalculationDriverInterface::class);
+        $mockDriver->shouldReceive('calculateKundliComplete')
+            ->andReturn([
+                'ascendant' => [
+                    'status' => 'confirmed',
+                    'rasi' => ['name' => 'Gemini', 'hindi' => 'मिथुन', 'id' => 3],
+                    'sign_name' => 'Gemini',
+                    'degree' => 12.5,
+                ],
+                'planets' => [
+                    'Sun' => ['name' => 'Sun', 'rasi' => ['name' => 'Aries', 'hindi' => 'मेष'], 'rasi_id' => 1, 'degree' => 26.1, 'nakshatra' => ['name' => 'Bharani', 'hindi' => 'भरणी'], 'house' => 11],
+                    'Moon' => ['name' => 'Moon', 'rasi' => ['name' => 'Leo', 'hindi' => 'सिंह'], 'rasi_id' => 5, 'degree' => 14.3, 'nakshatra' => ['name' => 'Purva Phalguni', 'hindi' => 'पूर्वा फाल्गुनी'], 'house' => 3],
+                ],
+                'houses' => [
+                    1 => ['house_number' => 1, 'rasi_id' => 3, 'rasi' => ['name' => 'Gemini', 'hindi' => 'मिथुन'], 'planets' => []],
+                    11 => ['house_number' => 11, 'rasi_id' => 1, 'rasi' => ['name' => 'Aries', 'hindi' => 'मेष'], 'planets' => []],
+                ],
+                'dasha' => [
+                    'mahadashas' => [
+                        ['planet' => 'Sun', 'start' => '2020-01-01', 'end' => '2026-01-01'],
+                        ['planet' => 'Moon', 'start' => '2026-01-01', 'end' => '2036-01-01'],
+                    ],
+                ],
+                'metadata' => ['birth_time_precision' => 'verified'],
+            ]);
+        $this->app->instance(CalculationDriverInterface::class, $mockDriver);
+        app(\App\Services\Astrology\Calculation\Handlers\KundliCalculationHandler::class)->setDriver($mockDriver);
+
+        Sanctum::actingAs($this->admin, ['*']);
+
+        // 1. Generate Free Kundli PDF
+        $freeRes = $this->postJson("/api/astrologer/jajmans/{$this->jajman->id}/kundli/reports", [
+            'language' => 'en',
+            'tier' => 'free',
+            'report_type' => 'basic',
+        ]);
+        $freeRes->assertCreated();
+        $freePath = $freeRes->json('data.file_path');
+        $freePdf = Storage::disk('local')->get($freePath);
+
+        // 2. Generate Detailed White-Label Kundli PDF
+        $payment = $this->createPaidPayment('kundli');
+        $detailedRes = $this->postJson("/api/astrologer/jajmans/{$this->jajman->id}/kundli/reports", [
+            'language' => 'en',
+            'tier' => 'detailed',
+            'report_type' => 'detailed',
+            'payment_id' => $payment->id,
+        ]);
+        $detailedRes->assertCreated();
+        $detailedPath = $detailedRes->json('data.file_path');
+        $detailedPdf = Storage::disk('local')->get($detailedPath);
+
+        $freePages = preg_match_all('/\/Type\s*\/Page\b/', $freePdf);
+        $detailedPages = preg_match_all('/\/Type\s*\/Page\b/', $detailedPdf);
+
+        $this->assertGreaterThan(0, $freePages);
+        $this->assertGreaterThanOrEqual((int) ceil($freePages * 1.5), $detailedPages, "Expected detailed pages ({$detailedPages}) >= 1.5x free pages ({$freePages})");
+
+        // Verify HTML white-label rules
+        $controller = app(\App\Http\Controllers\Api\JajmanKundliReportApiController::class);
+        $detailedBranding = $controller->buildBrandingSnapshot($this->admin, null, 'detailed');
+        $this->assertArrayNotHasKey('platform_brand', $detailedBranding);
+
+        $freeHtml = view('pdf.panchang_report', [
+            'panchang' => ['date' => '2026-12-12', 'panchanga' => [], 'sun' => []],
+            'branding' => $controller->buildBrandingSnapshot($this->admin, null, 'free'),
+            'location' => ['city' => 'Varanasi'],
+            'locale' => 'en',
+            'tier' => 'free',
+            'fontRegular' => '',
+            'fontBold' => '',
+        ])->render();
+        $this->assertStringContainsString('Astro Setu', $freeHtml);
+        $this->assertStringContainsString('Pandit Sharma', $freeHtml);
+        $this->assertStringContainsString('patrika-border-outer', $freeHtml);
+
+        $detailedHtml = view('pdf.panchang_report', [
+            'panchang' => ['date' => '2026-12-12', 'panchanga' => [], 'sun' => []],
+            'branding' => $detailedBranding,
+            'location' => ['city' => 'Varanasi'],
+            'locale' => 'en',
+            'tier' => 'detailed',
+            'fontRegular' => '',
+            'fontBold' => '',
+        ])->render();
+        $this->assertStringNotContainsString('Astro Setu', $detailedHtml);
+        $this->assertStringNotContainsString('एस्ट्रो सेतु', $detailedHtml);
+        $this->assertStringContainsString('Pandit Sharma', $detailedHtml);
+    }
+
+    protected function createPaidPayment(string $reportType): PractitionerReportPayment
+    {
+        $amount = (int) config("reports.detailed_prices.{$reportType}", 49);
+
+        return PractitionerReportPayment::create([
+            'admin_id' => $this->admin->id,
+            'jajman_id' => $this->jajman->id,
+            'report_type' => $reportType,
+            'amount_inr' => $amount,
+            'amount_paise' => $amount * 100,
+            'currency' => 'INR',
+            'razorpay_order_id' => 'order_' . uniqid(),
+            'razorpay_payment_id' => 'pay_' . uniqid(),
+            'razorpay_signature' => 'sig_' . uniqid(),
+            'status' => 'paid',
+            'paid_at' => now(),
+        ]);
     }
 }

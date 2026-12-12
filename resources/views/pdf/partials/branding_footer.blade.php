@@ -1,4 +1,7 @@
-@if(!empty($branding))
+@php
+    $isDetailedTier = (($tier ?? 'free') === 'detailed');
+    $practitionerName = $branding['practitioner_name'] ?? ($locale === 'hi' ? 'वैदिक ज्योतिषाचार्य' : 'Vedic Astrologer');
+@endphp
 <div class="branding-footer-card avoid-break">
     <table style="width: 100%; border-collapse: collapse;">
         <tr>
@@ -8,8 +11,12 @@
                 </td>
             @endif
             <td style="vertical-align: middle;">
-                <div style="font-size: 12pt; font-weight: bold; color: #8B1E1E;">
-                    {{ $branding['practitioner_name'] ?? 'Astro Setu Practitioner' }}
+                <div style="font-size: 11.5pt; font-weight: bold; color: #8B1E1E;">
+                    @if($isDetailedTier)
+                        {{ $practitionerName }}
+                    @else
+                        {{ ($locale ?? 'en') === 'hi' ? 'तैयारकर्ता:' : 'Prepared by:' }} {{ $practitionerName }}
+                    @endif
                 </div>
                 @if(!empty($branding['headline']))
                     <div style="font-size: 9.5pt; color: #B8860B; font-weight: bold;">
@@ -28,10 +35,11 @@
                     {{ implode(' • ', $contactParts) }}
                 </div>
             </td>
-            <td style="text-align: right; vertical-align: middle; font-size: 8.5pt; color: #6D564A;">
-                {{ $branding['platform_footer'] ?? 'Powered by Astro Setu' }}
-            </td>
+            @if(!$isDetailedTier)
+                <td style="text-align: right; vertical-align: middle; font-size: 8.5pt; color: #6D564A;">
+                    Astro Setu — Vedic Astrology Platform
+                </td>
+            @endif
         </tr>
     </table>
 </div>
-@endif

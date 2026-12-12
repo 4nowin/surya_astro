@@ -249,15 +249,22 @@
 
     @yield('content')
 
+    @php
+        $footerBrandLabel = ($tier ?? 'free') === 'detailed'
+            ? (string) ($branding['practitioner_name'] ?? ($locale === 'hi' ? 'वैदिक ज्योतिष परामर्श' : 'Vedic Astrology Practice'))
+            : ($locale === 'hi' ? 'एस्ट्रो सेतु — वैदिक ज्योतिष मंच' : 'Astro Setu — Vedic Astrology Platform');
+    @endphp
     <script type="text/php">
         if (isset($pdf)) {
             $isHi = ("{{ $locale }}" === 'hi');
             $font = $fontMetrics->getFont($isHi ? "NotoDevanagari" : "DejaVu Sans", "normal");
             $size = 8.5;
-            $pagePattern = $isHi ? "— पृष्ठ {PAGE_NUM} / {PAGE_COUNT} —" : "— Page {PAGE_NUM} of {PAGE_COUNT} —";
+            $leftText = @json($footerBrandLabel);
+            $pdf->page_text(44, 812, $leftText, $font, $size, [0.42, 0.25, 0.20]);
+            $pagePattern = $isHi ? "पृष्ठ {PAGE_NUM} / {PAGE_COUNT}" : "Page {PAGE_NUM} of {PAGE_COUNT}";
             $width = $pdf->get_width();
             $textWidth = $fontMetrics->getTextWidth($pagePattern, $font, $size);
-            $pdf->page_text(($width - $textWidth) / 2, 812, $pagePattern, $font, $size, [0.54, 0.12, 0.12]);
+            $pdf->page_text($width - $textWidth - 44, 812, $pagePattern, $font, $size, [0.54, 0.12, 0.12]);
         }
     </script>
 </body>
